@@ -39,6 +39,14 @@ jobs:
       - name: Type check
         run: npm run check
 
+      # 原生性回归门禁（v44 致命 Bug 专项）：
+      #   Function.toString.bind(...).toStrig is not a function
+      # 根因是我方曾全局替换 Function.prototype.toString / 劫持 .bind，
+      # 把第三方反篡改脚本推进「对抗分支」→ 页面崩。这条探针锁死
+      # 「Function.prototype 保持 100% 原生」这条不变量，红灯即禁止出产物。
+      - name: Native-integrity probe
+        run: npm run probe:tostring
+
       - name: Build userscript
         run: npm run build
         env:

@@ -69,8 +69,9 @@
  *  · 方法 2（锁 opcode 函数属性）  → 防线 B 反向锁 writable + 防线 A 入口兜底
  *  · 方法 3（Proxy 拦截写入/删除） → 防线 C 陷阱对陷阱
  *  · 方法 4（闭包私有化 + toString 伪装）→ 防线 A 不依赖敌函数引用；
- *      且我方读源码走 `nativeToStringOf`（原始 Function.prototype.toString），
- *      敌方的 toString 伪装**骗不到我方分类**
+ *      且我方读源码走 `nativeToStringOf`（原始 Function.prototype.toString，
+ *      v44 起 Function.prototype 不再被全局替换），敌方的 toString 伪装
+ *      **骗不到我方分类**
  *  · 方法 5（`__disabled` 别名 opcode）→ **别名键同域管控**（见 ALIAS_SUFFIXES）
  *  · 方法 7（看门狗自愈）          → 防线 D 对看门狗
  *  · 方法 6 / 8 / 9 / 10           → 见 core/ext-antitamper.ts

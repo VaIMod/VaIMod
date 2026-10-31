@@ -9,7 +9,6 @@ import {
 } from './types';
 import { findVmViaFiber, findVmViaRedux, isVMLike, normalizeValue, sleep, stringToListValue } from './utils';
 import { trueHidden } from './vm-antidetect';
-import { markNative } from '../dom-utils';
 import { ccwDataStore } from './ccwdata';
 import { installLoadProjectTap } from './lp-guard';
 import { getSecureGuard, SECURE_PREFIX } from './secure-guard';
@@ -34,6 +33,13 @@ import {
   takeEarlyEntries,
 } from './capture-early';
 import type { SecureVariableSnapshot } from './secure-vm';
+
+/**
+ * 已装代理的 VM 构造器登记表（避免重复包装 / 重复替换命名空间属性）。
+ * 用 WeakSet 而不是在构造器上挂标记属性 —— 后者会被
+ * `Object.getOwnPropertyNames(Scratch.VM)` 一眼看穿（自曝式污染）。
+ */
+const TRAPPED_VM_CTORS = new WeakSet<object>();
 
 interface LockEntry {
   targetId: string;
@@ -105,9 +111,9 @@ export class ScratchVM {
   private channel: VpnChannel = VpnChannel.create();
   // 安全变量扩展对抗：白名单标记 + 防 VM 泄露检测 + 安全变量可读写
   private secureGuard = getSecureGuard();
-  private bindOrig: typeof Function.prototype.bind | null = null;
-  private bindHookInstalled = false;
-  private bindHookTried = false;
+  // v44：原「Function.prototype.bind 全局劫持」已退役（见 installVmCtorTrap 注释）。
+  // 改为定向的 VM 构造器捕获，污染面从「全站共享原型」缩到「单个命名空间属性」。
+  private ctorTrapInstalled = false;
 
   // ---- VM 劫持安全加固（防检查/防删除/防修改 + 看门狗自愈） ----
   // 第 8 通道（window.vm/_vm/Scratch.vm 赋值陷阱）v38 已退役，占位防通道号漂移
@@ -134,7 +140,6 @@ export class ScratchVM {
 
   private static readonly LOCK_FALLBACK_MS = 100;
   private static readonly EMIT_MIN_INTERVAL = 100;
-  private static readonly BIND_HOOK_DELAY_MS = 3000;
 
   private suppressWriteback = new Set<string>();
   private lockTickerTimer: ReturnType<typeof setTimeout> | null = null;
@@ -238,7 +243,6 @@ export class ScratchVM {
     this.setStatus(BridgeStatus.Connecting, '等待获取vm');
     try {
       const vm = await this.waitForVM();
-      this.restoreBindHook();
       // 每次连接重建 VPN 通道（随机新建/销毁、动态调用）
       this.channel = VpnChannel.create();
       this.channel.bind(vm);
@@ -262,7 +266,6 @@ export class ScratchVM {
       window.addEventListener('visibilitychange', this.onVisibilityChange);
       this.emitVariables();
     } catch (err) {
-      this.restoreBindHook();
       this.channel.destroy();
       this.emit({ type: 'error', payload: err instanceof Error ? err : new Error(String(err)) });
       this.setStatus(BridgeStatus.Error, err instanceof Error ? err.message : String(err));
@@ -273,7 +276,6 @@ export class ScratchVM {
   disconnect(): void {
     window.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.stopVmWatchdog();
-    this.restoreBindHook();
     this.unbindVM();
     this.stopPolling();
     this.stopLockTicker();
@@ -813,27 +815,23 @@ export class ScratchVM {
     // 【v38】第 8 通道（赋值陷阱）已退役——访问器形态差分是检测确认面，
     // 捕获全部由下方发现循环承担（轻通道每拍都读 window.vm/_vm/Scratch.vm）
     this.installVmSetterTraps();
+    // 【v44】VM 构造器捕获：事件驱动等价物，取代已退役的 bind 全局劫持。
+    this.installVmCtorTrap();
     // 不设超时：持续等待直到真正发现 vm（用户要求「直到获取到 vm 才隐藏」）。
     // 分档退避（v34 性能治理实测：恒速轮询是「作品加载特别卡」的最大单一来源，
-    // 一项 +1.2s/3.5s 窗口）：VM 发现靠事件驱动通道（setter 陷阱/bind 劫持）
-    // 兜底后，轮询只是保底——晚到几拍毫无代价，CPU 却省出给页面加载。
+    // 一项 +1.2s/3.5s 窗口）：VM 发现靠事件驱动通道（VM 构造器捕获）兜底后，
+    // 轮询只是保底——晚到几拍毫无代价，CPU 却省出给页面加载。
     //   0-2s: 100ms（站点正常路径，vm 几秒内就位）
     //   2-15s: 300ms（慢网络/大项目）
     //   15-60s: 1s（长加载）
     //   60s+: 3s（非编辑器页面长驻——纯烧 CPU 毫无收益）
     const startedAt = Date.now();
-    const hookAt = startedAt + ScratchVM.BIND_HOOK_DELAY_MS;
-    let bindTried = false;
     for (;;) {
       this.discoverTries++;
       const chained = this.channel.getVm();
       if (chained) return chained;
       const vm = this.discoverVM();
       if (vm) return vm;
-      if (!bindTried && Date.now() >= hookAt) {
-        bindTried = true;
-        this.installBindHook();
-      }
       const elapsed = Date.now() - startedAt;
       const gap = elapsed < 2000 ? 100 : elapsed < 15000 ? 300 : elapsed < 60000 ? 1000 : 3000;
       await sleep(gap);
@@ -843,7 +841,7 @@ export class ScratchVM {
   // 重通道限频（v34）：fiber（DOM 五策略走查）/ globalscan（300 键全扫）/ iframe
   // 是单拍成本大户——发现循环 100ms 节拍下每拍全跑就是持续烧 CPU（实测挂载增量
   // 1.5s+ 的主要构成）。限到 ≥1s 一次：轻通道（redux / window.vm 读 / eureka）
-  // 每拍照跑，重通道保底延迟 ≤1s 完全可接受（事件驱动通道 + bind 劫持兜底先到）。
+  // 每拍照跑，重通道保底延迟 ≤1s 完全可接受（事件驱动通道先到）。
   private static readonly HEAVY_CHANNELS: ReadonlySet<VmChannelId> = new Set([
     'fiber',
     'globalscan',
@@ -853,8 +851,8 @@ export class ScratchVM {
 
   private discoverVM(): unknown {
     // 通道优先级基线：redux store → React fiber → window.vm（三全局）
-    // → Eureka → iframe → 全局扫描。bind 为事件驱动兜底（延迟 3s 安装
-    // Function.prototype.bind 劫持，见 waitForVM / installBindHook），不在轮询链内。
+    // → Eureka → iframe → 全局扫描。VM 构造器捕获为事件驱动兜底（见
+    // waitForVM / installVmCtorTrap），不在轮询链内。
     // 自动选择（评分制）：每轮发现前按「成功率 × 速度 × 新鲜度」实时重排名，
     // 当前环境表现最好的通道自动排到最前；环境变化（站点重建走别的挂载路径）
     // 时旧通道连续扑空 → 分数衰减 → 新优胜通道自动上位，无需任何手动指定。
@@ -993,7 +991,8 @@ export class ScratchVM {
   /** VM 钩子通道状态报告（调试通道 / 加固巡检用，只读） */
   hookReport(): {
     setterTrapsInstalled: boolean;
-    bindHookInstalled: boolean;
+    /** v44：VM 构造器捕获是否已安装（取代已退役的 bind 全局劫持） */
+    ctorTrapInstalled: boolean;
     watchdogActive: boolean;
     connected: boolean;
     vmHealthy: boolean;
@@ -1012,7 +1011,7 @@ export class ScratchVM {
   } {
     return {
       setterTrapsInstalled: this.vmTrapsInstalled,
-      bindHookInstalled: this.bindHookInstalled,
+      ctorTrapInstalled: this.ctorTrapInstalled,
       watchdogActive: this.watchdogTimer !== null,
       connected: this.connected,
       vmHealthy: this.vmRefHealthy(),
@@ -1215,44 +1214,68 @@ export class ScratchVM {
     return null;
   }
 
-  private installBindHook(): void {
-    if (this.bindHookInstalled || this.bindHookTried) return;
-    this.bindHookTried = true;
-    this.bindOrig = Function.prototype.bind;
+  /**
+   * VM 构造器捕获（v44 取代「Function.prototype.bind 全局劫持」）。
+   *
+   * ⚠️ 为什么必须换掉 bind 劫持（v44 线上事故的直接相关项）：
+   * ① **热路径**：bind 是全站共享原型上调用频率最高的方法（React / 事件系统
+   *    每秒成千上万次）。旧实现让**每一次** `.bind()` 都过一遍 JS 钩子 +
+   *    `getVm()` + `isVmShaped()`（读 o.start / o.loadProject / o.runtime /
+   *    o.constructor.name）——页面主线程被持续占用，是「作品加载卡」的来源之一。
+   * ② **可打断第三方代码**：形状判定读的是任意对象的属性；遇到带恶意 get
+   *    陷阱的 Proxy 会**抛异常**，而异常发生在第三方调用的 bind 内部 → 打断
+   *    第三方逻辑（第三方对 bind 做完整性校验时更会直接进入对抗分支）。
+   * ③ **自曝式污染**：把一个原生方法换成了 JS 函数，反篡改检测器一查
+   *    `Function.prototype.toString.call(Function.prototype.bind)` 即可判定环境
+   *    被 hook。现场事故栈 `Function.toString.bind(...).toStrig is not a function`
+   *    正好落在这条路径上。
+   *
+   * 新方案：只对**站点自己的 VM 构造器**（window.Scratch.VM 等）装一个 Proxy，
+   * 在实例化瞬间捕获实例——事件驱动能力等价，污染面从「全站共享原型」缩到
+   * 「单个命名空间上的单个属性」；装不上就退回既有轮询通道（永不阻断连接）。
+   */
+  private installVmCtorTrap(): void {
+    if (this.ctorTrapInstalled) return;
+    this.ctorTrapInstalled = true;
     const self = this;
-    // 性能关键（bind 是全站热路径：VM/React/事件系统每秒成千上万次调用）：
-    // - 严禁 rest 参数（...args 每次调用都新建数组 → 持续 GC 压力，作品运行时明显卡顿）。
-    //   用 arguments 定长分派覆盖 0-4 个绑定实参（占全部调用的绝对多数），更长才走
-    //   apply 兜底 —— 常规路径零分配、零中间数组。
-    // - 采纳检查只在 vm 尚未找到时进行（adopt 后 isVmShaped 永不执行，仅剩
-    //   getVm() 一次布尔判断）；isVmShaped 各路本身是 2-4 次属性读，可接受。
-    const hooked = function hooked(this: Function, self2?: unknown): unknown {
-      const orig = self.bindOrig;
-      if (!orig) return undefined;
-      const n = arguments.length;
-      let bound: unknown;
-      if (n <= 1) {
-        bound = orig.call(this, self2);
-      } else if (n === 2) {
-        bound = orig.call(this, self2, arguments[1]);
-      } else if (n === 3) {
-        bound = orig.call(this, self2, arguments[1], arguments[2]);
-      } else if (n === 4) {
-        bound = orig.call(this, self2, arguments[1], arguments[2], arguments[3]);
-      } else {
-        // arguments[0]=thisArg、其余=绑定实参，与 bind(thisArg, ...args) 形参序一致
-        bound = orig.apply(this, arguments as unknown as [unknown, ...unknown[]]);
+    const win = window as unknown as Record<string, unknown>;
+    for (const scopeKey of ['Scratch', 'Gandi', 'CCW', 'Blockly']) {
+      let scope: Record<string, unknown> | null = null;
+      try {
+        const raw = win[scopeKey];
+        scope = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+      } catch {
+        scope = null;
       }
-      if (!self.channel.getVm() && self2 !== null && self2 !== undefined && typeof self2 === 'object') {
-        if (self.isVmShaped(self2)) {
-          self.adoptVmCandidate(self2);
+      if (!scope) continue;
+      for (const ctorKey of ['VM', 'VirtualMachine']) {
+        let ctor: unknown;
+        try {
+          ctor = scope[ctorKey];
+        } catch {
+          continue;
+        }
+        if (typeof ctor !== 'function') continue;
+        if (TRAPPED_VM_CTORS.has(ctor as object)) continue;
+        try {
+          const proxied = new Proxy(ctor as new (...a: unknown[]) => object, {
+            construct(target, args, newTarget) {
+              const inst = Reflect.construct(target, args, newTarget);
+              try {
+                self.adoptVmCandidate(inst as object);
+              } catch {
+                /* ignore */
+              }
+              return inst;
+            },
+          });
+          TRAPPED_VM_CTORS.add(proxied as object);
+          scope[ctorKey] = proxied;
+        } catch {
+          /* ignore */
         }
       }
-      return bound;
-    };
-    markNative(hooked, 'bind');
-    (Function.prototype as unknown as { bind: typeof Function.prototype.bind }).bind = hooked;
-    this.bindHookInstalled = true;
+    }
   }
 
   /**
@@ -1276,7 +1299,6 @@ export class ScratchVM {
   private adoptVmCandidate(o: object): void {
     if (isVMLike(o)) {
       this.channel.bind(o);
-      this.restoreBindHook();
       return;
     }
     if (this.adoptPolling) return;
@@ -1292,19 +1314,11 @@ export class ScratchVM {
         clearInterval(timer);
         this.adoptPolling = false;
         this.channel.bind(o);
-        this.restoreBindHook();
       }
     }, 40);
   }
 
   private adoptPolling = false;
-
-  private restoreBindHook(): void {
-    if (!this.bindHookInstalled || !this.bindOrig) return;
-    (Function.prototype as unknown as { bind: typeof Function.prototype.bind }).bind =
-      this.bindOrig;
-    this.bindHookInstalled = false;
-  }
 
   /** 暂停变量轮询（面板收起时调用，降低后台主线程占用，缓解卡顿） */
   pausePolling(): void {

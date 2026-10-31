@@ -893,10 +893,10 @@ function runOnePatch(p: InstalledPlugin, host: PatchHost): void {
        */
       isInternalXhr: (xhr: unknown) => isInternalXhr(xhr),
       /**
-       * 把包装后的函数伪装成原生：登记进本体的 `Function.prototype.toString`
-       * 白名单并同步 `name`。**任何包装原生方法的插件都必须调它** ——
-       * 否则 `Function.prototype.toString.call(XMLHttpRequest.prototype.send)`
-       * 会直接吐出你的包装源码（反作弊最容易查的一处）。
+       * 把包装后的函数伪装成原生：登记进本体的**函数级** toString 伪装层
+       * （own-property `toString`，Function.prototype 保持原生）并同步 `name`。
+       * **任何包装原生方法的插件都必须调它** —— 否则 `fn.toString()` 会直接吐出
+       * 你的包装源码（反作弊最容易查的一处）。
        */
       markNative: (fn: object, name: string) => markNative(fn, name || 'anonymous'),
     },

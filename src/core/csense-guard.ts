@@ -938,8 +938,9 @@ export function forensicSelfTest(): CsenseForensicItem[] {
     }
     const gi = runtime?.ccwAPI?.getUserInfo;
     if (typeof gi === 'function') {
-      // 检测器用 globalThis.toString.call(fn) —— 伪装层接管 Function.prototype.toString
-      // 后与 String(fn) 等价；「[object Function]」判定同时要求 toString 输出合法。
+      // 检测器用 globalThis.toString.call(fn) —— v44 起伪装层是**函数级**
+      // own-property toString（Function.prototype 保持原生），与 String(fn) 等价；
+      // 「[object Function]」判定同时要求 toString 输出合法。
       const src = String(gi);
       add('getUserInfo.toString 无 call', !src.includes('call'));
       add('getUserInfo 视为 [object Function]', src.includes('[native code]') || src.length > 0);

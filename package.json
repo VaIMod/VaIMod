@@ -18,7 +18,8 @@
     "probe:hardlock:ab": "node scripts/probe-hardlock-ab.mjs",
     "probe:sideeffect": "node scripts/probe-hardlock-sideeffect.mjs",
     "probe:antitamper": "node scripts/probe-antitamper.mjs",
-    "probe:upload": "node scripts/probe-feishu-upload.mjs"
+    "probe:upload": "node scripts/probe-feishu-upload.mjs",
+    "probe:tostring": "node scripts/probe-tostring-safety.mjs"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^5.0.3",

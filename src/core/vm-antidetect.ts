@@ -3,8 +3,9 @@
 // navigator 硬件特征、屏幕分辨率、时区、自动化与焦点行为分析。
 //
 // 与 BA.js 原版的差异（VaIMod 硬约束适配）：
-//  1. toString 伪装不重复安装——dom-utils 已有全局 Function.prototype.toString
-//     白名单层，这里统一走 markNative（双层 toString hook 会白白加深调用链）。
+//  1. toString 伪装不重复安装——dom-utils 已有**函数级**伪装层（own-property
+//     toString，Function.prototype 保持 100% 原生，见 dom-utils.ts 顶部说明），
+//     这里统一走 markNative（双层 toString hook 会白白加深调用链）。
 //  2. Canvas 零残留：BA 原版把扰动永久写进画布（putImageData 不还原），
 //     会改变游戏后续像素读取逻辑 → 这里扰动→导出→还原原像素，指纹稳定
 //     （位置确定性：同画布多次导出结果一致）且对宿主零副作用。

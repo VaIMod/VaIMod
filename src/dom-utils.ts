@@ -19,18 +19,14 @@ function rndHex(len: number): string {
   return s;
 }
 
-function markFlag(obj: object, sym: symbol): void {
-  try {
-    Object.defineProperty(obj, sym, { configurable: true, value: true });
-  } catch {
-    /* ignore */
-  }
-}
-
-const PATCHED = Symbol(rndHex(8));
-const TR_PATCHED = Symbol(rndHex(8));
-const MO_PATCHED = Symbol(rndHex(8));
-const TRAV_PROP_PATCHED = Symbol(rndHex(8));
+// 「已打补丁」幂等标记：改用 WeakSet 而**不是**在原型上挂 Symbol 属性。
+// 原型上的 Symbol 属性会被 `Object.getOwnPropertySymbols(Document.prototype)`
+// 一眼看穿（这是反篡改检测器的标准手法），属于自曝式污染；
+// WeakSet 完全不留痕，且查询比 Symbol 属性读更快。
+const DOC_QUERY_PATCHED = new WeakSet<object>();
+const DOC_TRAVERSAL_PATCHED = new WeakSet<object>();
+const WIN_MO_PATCHED = new WeakSet<object>();
+const NODE_TRAV_PROP_PATCHED = new WeakSet<object>();
 
 // 全部支持 attachShadow 的宿主标签池（details/form 等交互元素不允许挂 shadow，抽中即崩溃，禁用）
 const TAG_POOL = ['div', 'div', 'div', 'section', 'article', 'aside', 'main', 'nav', 'header', 'footer'];
@@ -222,7 +218,60 @@ const MARKED_FNS = new WeakSet<object>();
 // 伪源码（而非默认 native 形态），用于运行时方法伪装（loadProject 等 CCW 方法
 // 原本非 native，伪装成 native 会与站点自身补丁检测冲突时用精确源码更稳）。
 const FAKE_SOURCES = new WeakMap<object, string>();
-const TOSTRING_PATCHED = Symbol(rndHex(8));
+
+/**
+ * 单函数级 toString 伪装实现（所有被包装函数共用同一份，挂在各自 own-property 上）。
+ *
+ * ⚠️ 为什么**不**再全局替换 `Function.prototype.toString`（v44 线上事故根因）：
+ * `Function.prototype` 是全站最敏感的自检面。反篡改 / 反 bot SDK 普遍做两件事：
+ *   ① **自身加载时保存原生引用**（`saved = Function.prototype.toString`），稍后比对
+ *      `Function.prototype.toString !== saved` → 判定「环境被 hook」；
+ *   ② 别名探针：`Function.toString.bind(x).toStrig(...)` —— 别名（toStrig）必须
+ *      挂在 **Function.prototype** 上（bound function 只继承 [[Prototype]]，不继承
+ *      目标函数对象的自有属性），对抗分支在恢复原生后会顺手清掉它 → 后续调用即崩。
+ * 我们一动这个原型，就会把第三方推进对抗分支，而对抗分支假定「别名已装好」——
+ * 于是它调 `.toStrig()` 时炸掉（VaIMod v44 现场：VM1615 未捕获 TypeError）。
+ *
+ * 结论：**Function.prototype 必须保持 100% 原生**，第三方自检面一律不许污染。
+ */
+const fakeToString = function (this: unknown): string {
+  const src = FAKE_SOURCES.get(this as object);
+  if (src !== undefined) return src;
+  const nm = (this as { name?: unknown } | null)?.name;
+  return FN_PRE + (typeof nm === 'string' && nm ? nm : 'anonymous') + FN_MID + NATIVE + FN_END;
+};
+
+/**
+ * 给单个函数挂 own-property `toString`（不可枚举）→ `fn.toString()` 返回伪装输出。
+ *
+ * 已知取舍：`Function.prototype.toString.call(fn)` 仍会拿到真实（包装）源码。
+ * 这与 lp-guard.ts 既有实现一致，且只暴露**我们的包装实现**（不含用户数据、
+ * 不含密钥）。用「多露一层包装源码」换「第三方自检面彻底干净 + 站点永不崩」，
+ * 这笔交易永远划算。
+ *
+ * force=false 时会先判断该函数是否**本来就是原生形态**（原生函数 / bound 函数
+ * 的 `toString()` 本就返回 [native code]），是则**不挂** own-property ——
+ * 平台自带 API 保持零足迹，检测器 `getOwnPropertyNames` 也看不到我们。
+ */
+function attachFakeToString(fn: object, force = false): void {
+  if (!force) {
+    try {
+      if (ORIG_FN_TO_STRING.call(fn as Function).indexOf(NATIVE) !== -1) return;
+    } catch {
+      /* 非可调用对象 → 继续尝试安装 */
+    }
+  }
+  try {
+    Object.defineProperty(fn, 'toString', {
+      configurable: true,
+      writable: true,
+      enumerable: false,
+      value: fakeToString,
+    });
+  } catch {
+    /* ignore */
+  }
+}
 
 export function isProtected(node: Node): boolean {
   for (let n: Node | null = node; n; n = n.parentNode) {
@@ -267,6 +316,7 @@ function markNative(fn: object, name: string): void {
   } catch {
     /* ignore */
   }
+  attachFakeToString(fn);
 }
 
 export { markNative };
@@ -287,25 +337,28 @@ function markNativeCtor(fn: object, name: string): void {
   } catch {
     /* ignore */
   }
+  attachFakeToString(fn);
 }
 
 export { markNativeCtor };
 
-function installNativeToString(): void {
-  const holder = Function.prototype as unknown as Record<symbol, unknown>;
-  if (holder[TOSTRING_PATCHED]) return;
-  markFlag(holder, TOSTRING_PATCHED);
-  const patched = function (this: Function): string {
-    if (FAKE_SOURCES.has(this)) {
-      return FAKE_SOURCES.get(this) as string;
+/**
+ * ⚠️ 只做**减法**：保证 `Function.prototype.toString` 不残留旧版 VaIMod 的全局补丁。
+ *
+ * - 旧版全局补丁（本函数早于 v44 的实现）→ 还原为原生（模块加载时抓的 ORIG 引用）。
+ * - 第三方自己 hook 的版本 → **一律不碰**。抢回来只会把第三方进一步逼进对抗分支，
+ *   反而制造事故（v44 现场事故的直接教训）。
+ * - 全新安装 → 不做任何事，Function.prototype 保持 100% 原生。
+ */
+function ensurePristineToString(): void {
+  const cur = Function.prototype.toString;
+  if (typeof cur === 'function' && MARKED_FNS.has(cur)) {
+    try {
+      Function.prototype.toString = ORIG_FN_TO_STRING;
+    } catch {
+      /* ignore */
     }
-    if (MARKED_FNS.has(this)) {
-      return FN_PRE + (this.name || 'anonymous') + FN_MID + NATIVE + FN_END;
-    }
-    return ORIG_FN_TO_STRING.call(this);
-  };
-  markNative(patched, 'toString');
-  Function.prototype.toString = patched as typeof Function.prototype.toString;
+  }
 }
 
 /**
@@ -319,6 +372,8 @@ function markFakeSource(fn: object, source: string): void {
   } catch {
     /* ignore */
   }
+  // force=true：即便该函数本身是原生形态，也要用登记的精确源码覆盖
+  attachFakeToString(fn, true);
 }
 
 export { markFakeSource };
@@ -335,11 +390,7 @@ function nativeToStringOf(fn: Function): string {
 export { nativeToStringOf };
 
 function healNativeToString(): void {
-  const cur = Function.prototype.toString;
-  if (typeof cur === 'function' && MARKED_FNS.has(cur)) return;
-  const holder = Function.prototype as unknown as Record<symbol, unknown>;
-  delete holder[TOSTRING_PATCHED];
-  installNativeToString();
+  ensurePristineToString();
 }
 
 function filterSingle<T extends Element>(node: T | null): T | null {
@@ -534,9 +585,8 @@ function healPatches(): void {
 }
 
 function patchQueryApis(): void {
-  const docProto = Document.prototype as unknown as Record<symbol, unknown>;
-  if (docProto[PATCHED]) return;
-  markFlag(docProto, PATCHED);
+  if (DOC_QUERY_PATCHED.has(Document.prototype)) return;
+  DOC_QUERY_PATCHED.add(Document.prototype);
 
   applyPatch(Document.prototype, 'querySelector', (orig) =>
     function (this: Document, selectors: string): Element | null {
@@ -629,9 +679,8 @@ function patchQueryApis(): void {
 }
 
 function patchMutationObserver(): void {
-  const win = window as unknown as Record<symbol, unknown>;
-  if (win[MO_PATCHED]) return;
-  markFlag(win, MO_PATCHED);
+  if (WIN_MO_PATCHED.has(window)) return;
+  WIN_MO_PATCHED.add(window);
 
   const sanitize = (records: MutationRecord[]): MutationRecord[] => {
     // 快速路径：若本批记录没有任何受保护节点参与，直接返回原数组（零拷贝、零额外分配）。
@@ -719,9 +768,8 @@ function patchMutationObserver(): void {
 }
 
 function patchTraversalApis(): void {
-  const docProto = Document.prototype as unknown as Record<symbol, unknown>;
-  if (docProto[TR_PATCHED]) return;
-  docProto[TR_PATCHED] = true;
+  if (DOC_TRAVERSAL_PATCHED.has(Document.prototype)) return;
+  DOC_TRAVERSAL_PATCHED.add(Document.prototype);
 
   const wrapTraversal = (it: { nextNode(): Node | null; previousNode(): Node | null }): void => {
     // 这里**不能**在包装时判「protectedHosts 是否为空」：installStealth 跑在
@@ -846,9 +894,9 @@ function skipProtectedNode<T extends Node>(node: T | null, step: (n: T) => T | n
 }
 
 function patchTraversalProperties(): void {
-  const nodeProto = Node.prototype as unknown as Record<symbol, unknown>;
-  if (nodeProto[TRAV_PROP_PATCHED]) return;
-  markFlag(nodeProto, TRAV_PROP_PATCHED);
+  const nodeProto = Node.prototype;
+  if (NODE_TRAV_PROP_PATCHED.has(nodeProto)) return;
+  NODE_TRAV_PROP_PATCHED.add(nodeProto);
 
   applyAccessorPatch(Node.prototype, 'childNodes', (orig) =>
     function (this: Node) {
@@ -928,7 +976,7 @@ function patchDetectionApis(): void {
 export function installStealth(): void {
   if (stealthInstalled) return;
   stealthInstalled = true;
-  installNativeToString();
+  ensurePristineToString();
   patchQueryApis();
   patchMutationObserver();
   patchTraversalApis();
@@ -975,13 +1023,12 @@ export function uninstallStealth(): void {
   if (MARKED_FNS.has(curToString)) {
     Function.prototype.toString = ORIG_FN_TO_STRING;
   }
-  delete (Function.prototype as unknown as Record<symbol, unknown>)[TOSTRING_PATCHED];
 
-  const docHolder = Document.prototype as unknown as Record<symbol, unknown>;
-  delete docHolder[PATCHED];
-  delete docHolder[TR_PATCHED];
-  delete (window as unknown as Record<symbol, unknown>)[MO_PATCHED];
-  delete (Node.prototype as unknown as Record<symbol, unknown>)[TRAV_PROP_PATCHED];
+  // WeakSet 标记无需清理（对象即键，卸载后重新安装即可）
+  DOC_QUERY_PATCHED.delete(Document.prototype);
+  DOC_TRAVERSAL_PATCHED.delete(Document.prototype);
+  WIN_MO_PATCHED.delete(window);
+  NODE_TRAV_PROP_PATCHED.delete(Node.prototype);
 
   protectedHosts.clear();
 

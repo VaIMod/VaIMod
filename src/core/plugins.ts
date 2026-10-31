@@ -344,9 +344,9 @@ export interface PluginContext {
      */
     isInternalXhr(xhr: unknown): boolean;
     /**
-     * 把包装后的函数伪装成原生：登记进本体的 `Function.prototype.toString` 白名单
-     * 并同步 `name`。**包装原生方法的插件必须调它**，否则
-     * `Function.prototype.toString.call(XMLHttpRequest.prototype.send)` 会吐出包装源码。
+     * 把包装后的函数伪装成原生：登记进本体的**函数级** toString 伪装层
+     * （own-property `toString`，Function.prototype 保持原生）并同步 `name`。
+     * **包装原生方法的插件必须调它**，否则 `fn.toString()` 会吐出包装源码。
      */
     markNative(fn: object, name: string): void;
   };

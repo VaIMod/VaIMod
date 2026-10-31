@@ -97,7 +97,7 @@ function installDebug(bridge: ScratchVM): void {
           'eureka', // ④ Eureka 引擎
           'iframes', // ⑤ 同域 iframe 递归
           'global-scan', // ⑥ 全局对象扫描
-          'bind-hijack', // ⑦ Function.prototype.bind 劫持（事件兜底，四形状 + 盯梢）
+          'ctor-trap', // ⑦ VM 构造器捕获（事件驱动；v44 起取代 Function.prototype.bind 全局劫持）
           'setter-traps', // ⑧ 赋值陷阱（事件驱动，defineProperty）
         ],
         hardening: vmHardeningReport(),

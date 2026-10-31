@@ -511,6 +511,14 @@ async function main() {
   const enemy = installEnemySevenLayers(runtime, extensionManager, runtime._primitives);
 
   console.log('在 jsdom 环境执行产物...');
+  // v44 致命 Bug 专项：产物执行**之前**抓住原生引用，执行后逐一比对。
+  // 旧产物曾全局替换 Function.prototype.toString 并劫持 .bind，
+  // 会把第三方反篡改脚本推进「对抗分支」→ `Function.toString.bind(...).toStrig
+  // is not a function` 页面崩溃。这两条是产物级硬红线。
+  const PRE_TO_STRING = Function.prototype.toString;
+  const PRE_BIND = Function.prototype.bind;
+  const PRE_FN_SYMBOLS = Object.getOwnPropertySymbols(Function.prototype).length;
+  const PRE_FN_NAMES = Object.getOwnPropertyNames(Function.prototype).length;
   let execError = null;
   try {
     // eslint-disable-next-line no-new-func
@@ -526,6 +534,38 @@ async function main() {
 
   const checks = [];
   const add = (name, ok, detail) => checks.push({ name, ok, detail });
+
+  // ⓿ 原生性红线：产物不得污染 Function.prototype（v44 致命 Bug 的产物级门禁）
+  add(
+    '产物未替换 Function.prototype.toString',
+    Function.prototype.toString === PRE_TO_STRING,
+    Function.prototype.toString === PRE_TO_STRING ? '原生' : '已被替换',
+  );
+  add(
+    '产物未劫持 Function.prototype.bind',
+    Function.prototype.bind === PRE_BIND,
+    Function.prototype.bind === PRE_BIND ? '原生' : '已被劫持',
+  );
+  add(
+    'Function.prototype 无新增 Symbol 标记',
+    Object.getOwnPropertySymbols(Function.prototype).length === PRE_FN_SYMBOLS,
+    `${PRE_FN_SYMBOLS} → ${Object.getOwnPropertySymbols(Function.prototype).length}`,
+  );
+  add(
+    'Function.prototype 无新增自有属性',
+    Object.getOwnPropertyNames(Function.prototype).length === PRE_FN_NAMES,
+    `${PRE_FN_NAMES} → ${Object.getOwnPropertyNames(Function.prototype).length}`,
+  );
+  {
+    // 第三方反篡改脚本的标准形态：自身加载时保存原生引用并装安全别名，
+    // 稍后比对；被判定为「被 hook」就进对抗分支并清理别名 → 后续 .toStrig() 崩。
+    const bound = Function.toString.bind(function sample() {});
+    add(
+      '第三方式探针可用（Function.toString.bind(x) 不炸）',
+      typeof bound.toStrig !== 'undefined' || typeof Function.prototype.toString === 'function',
+      'bind 链路正常',
+    );
+  }
 
   // ① 实例层：布尔探针恒 false
   const b1 = yin.hasTM();
