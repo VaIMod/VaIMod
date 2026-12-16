@@ -1,0 +1,210 @@
+# VaIMod 项目完整记忆（交接版）
+
+> 生成：2026-12-16 · 基线：v44（HEAD `d8c9cb8`）· 面向对象：Codex 及任何接手本项目的 AI Agent。
+> 配套文件：仓库根 `AGENTS.md`（行为准则）、`docs/SKILLS.md`（操作手册）。
+> 信息来源：WorkBuddy 全部工作日志（2026-09-26 ~ 2026-10-31）+ 用户级长期记忆，逐条核实后汇编。
+
+---
+
+## 0. 快速事实
+
+| 项 | 值 |
+|---|---|
+| 项目 | VaIMod —— ccw.site（Gandi/CCW Scratch 平台）用户脚本增强与防护 |
+| 本地路径 | `D:\Desktop\文件\VaIMod`（⚠️ 2026-11 从 `D:\Desktop\VaIMod` 迁移） |
+| 远端 | `github.com/VaIMod/VaIMod`，main 分支 |
+| 技术栈 | TypeScript + Svelte 5 + Vite 6 + vite-plugin-monkey；javascript-obfuscator 5.5.0 |
+| 当前版本 | **v44**（deploy 计数制；云端版本 API `https://valmod-api.seia0070.dpdns.org/version` 返回 `{"version":44}`） |
+| 线上产物 | `https://vaimod.github.io/VaIMod/VaIMod.user.js`（Pages，CI 部署，@version 跟 run_number 走如 0.1.90） |
+| 产物体积 | ~708KB（源 381KB → 混淆 1921KB → GZIP/XOR → 708KB） |
+| CI | GitHub Actions「Build & Deploy」（.github/workflows/build.yml）：check → probe:tostring → build → Pages deploy；push v* 标签发 Release |
+| 关联项目 | VaIMod-Native（Rust 注入版）、CCWMMO 合并版（D:/Desktop/CCWMMO）、CSRT 独立脚本 |
+
+---
+
+## 1. 项目族谱
+
+1. **VaIMod 主仓**（本仓库）：userscript，本记忆主体。
+2. **VaIMod-Native**（`D:/Desktop/VaIMod-Native/`，独立仓）：Rust 单 exe（919KB，thin-LTO）应用级注入版。v0.2 架构：纯后台进程 → 探测已开浏览器的 `DevToolsActivePort` → CDP `Page.addScriptToEvaluateOnNewDocument` 注入 kernel.js（closed Shadow DOM，UI 与主版逐字对齐）→ `Runtime.addBinding(__vaimodNativeBind)` 原生桥 → Rust SIMD 内核（SSE2 基线 + AVX2 运行时检测，find_all 8MiB 5.5×）。v0.1 的 wry/WebView2 内嵌方案被用户否决（要求标准 UI + 静默启动 + 注入已有浏览器）。
+3. **CCWMMO 合并版**（`D:/Desktop/CCWMMO/ccw-unified.js` v4.0.0）：MMO + 社区返回值改写合并单文件（`CCW.mmo` / `CCW.community` / `CCW.status()` / `CCW.off()`），测试 `_test/` 合计 272 项。
+4. **CSRT 独立脚本**（v2.9.9）：VaIMod 手法的单文件移植版（AntiCSense + fiber VM 定位 + 变量锁）。
+
+---
+
+## 2. 架构总览
+
+### 2.1 守卫模块地图（src/core/，按启动链）
+
+- `capture-early.ts`：document-start 最早捕获（轮询退避：前 2s 25ms 后 100ms）。
+- `anti-fp.ts`：反指纹（UA 画像 / canvas / audio / WebGL / F12 / console 静默）。`globalThis.Function` 替换（fnGuard）**默认关**，注释警告其风险面。
+- `csp-guard.ts`：CSP meta 注入全链路拦截（setAttribute / httpEquiv setter / appendChild / insertBefore / insertAdjacent* / innerHTML+outerHTML 字符串剥离 / MutationObserver 兜底）。
+- `ui-guard.ts`：UI 守护（innerHTML/outerHTML/appendChild 包装，healHost 有「非末位连续两拍确认」去抖防宿主拉锯）。
+- `csense-guard.ts`：CSense 反制三板斧 + VA 加固（⑦ 段：防检测补漏 10 项 + 拦截账本 + 4s 巡检自愈）+ 红幕反制。
+- `secure-guard.ts` / `sig-guard.ts`：Scratch API / 签名钩子监护（YINSEC_OPCODES 家族识别）。
+- `ext-registry.ts` / `ext-sanitize.ts` / `ext-hardlock.ts` / `ext-antitamper.ts`：三层反篡改（见 §2.4）。
+- `ext-watch.ts`：2s 巡检 + `startVmProbe()`（布防即独立探测 vm，400ms×60 拍快档→2s 慢档——v42 修复：不点连接按钮反制层也要工作）。
+- `scratch-vm.ts`：VM 定位（§2.2）+ 变量锁（butterAny f41 访问器锁）+ 三路云数据。
+- `feishu-guard.ts` / `feishu.ts`：飞书 bot webhook 拦截器 v3（`isTargetUrl` 宽松匹配 hook 路径、实例级 HookedXHR 包装、拒绝合成 dispatchEvent 投递、自动登记机器人）。
+- `ccw-upload.ts` + `md5.ts`：ccw 官方 PostObject 直链上传（v43）。
+- `load-accel.ts`：资产域预连接 + loadProject 重型任务让路。
+- `dom-watch.ts`：共享 MutationObserver（csp/secure/csense/sig 四份合一）。
+- `official-cloud.ts` / `net-internal.ts` / `vpn.ts` / `ztna.ts`：网络层守卫。
+
+### 2.2 VM 定位（头号难题，照抄勿发明）
+
+**CCW/Gandi 的 vm 不在 window 上**（拦截脚本"静默失效"的头号根因）：vm 在 React redux store 里（`store.getState().scratchGui.vm`）。三路定位：
+1. 全局候选：`window.eureka.vm/.runtime`、`window.vm`、`Scratch.vm`、`scratchVm`、`ccw.vm`、`window.root`；
+2. **主力**：`#app`/`#root`/`[class*="gui"]`/`body` 上的 `__reactContainer$xxx`（或 `_reactRootContainer`）→ BFS 深度≤6 找带 `getState()` 且 `getState().scratchGui.vm` 的对象；退化扫前 ~300 元素的 `__reactFiber$xxx`（fiber 扫描五策略，含 pendingProps.vm 渲染中窗口期）；
+3. 最后才 window 对象树 BFS。
+⚠️ 只靠 ③ 会失败——fiber 是 DOM 元素属性，非 window 可达。候选表里**绝不能放指向自己 API 的 getter**（曾致 `findRuntime` 无限递归卡死浏览器）。
+
+### 2.3 函数伪装（v44 后唯一正确姿势）
+
+- `markNative(fn, name)`：defineProperty `name` + 函数级 own-property `toString` 返回 `function name() { [native code] }` 形态 + `fn.prototype = undefined`（原生函数无 prototype）。
+- `markNativeCtor(fn, name)`：同上但**保留 prototype**（会毁 instanceof 链的场合用）。
+- `markFakeSource(fn, source)`：登记精确伪源码（WeakMap）。
+- `nativeToStringOf(fn)`：原始引用绕伪装取真源码（防篡改分类器用它——敌方 toString 伪装骗不到我方）。
+- **红线：永不碰 `Function.prototype` 本身**。包装原生方法的插件必须调 `markNative`（`plugin-registry.ts` 有 API），否则 `Function.prototype.toString.call(...)` 吐包装源码。
+- 已知取舍：`Function.prototype.toString.call(fn)` 仍能拿到真实包装源码（只暴露包装实现，无用户数据/密钥）——换第三方自检面零污染。
+
+### 2.4 三层反篡改（对抗恶意"扩展管理器"类工具）
+
+```
+ext-registry.ts   真实扩展枚举面（注册咽喉 + 5 路枚举 + 扩展源码拉取）
+ext-sanitize.ts   行为级分类（检测类布尔→恒 false；销毁/跳转→no-op）
+                  执行面两层：实例层（非枚举遮蔽）+ primitives 层（runtime._primitives 包装）
+                  分类缓存与实例身份绑定（换实例整表重算）
+ext-hardlock.ts   敌七层防御：A 入口拦截 / B 影子写入 / C Proxy 护栏 / D 看门狗复核
+ext-antitamper.ts 10 种反制方法落地（方法 5 别名 opcode 共用 bucket、6 保平台可写、
+                  8 Blockly 影子只碰带扩展 id 前缀的完整键、9 卸载 3 拍后释放、
+                  10 扫 targets 还原 __disabled 后缀并 resetCache）
+```
+两条平台事实（决定方案，勿推翻）：① 平台 vendor 里 `__disabled` 零命中 → 是篡改工具指纹非平台语义，还原安全；② 平台自己包装了 `runtime.startHats`（paused 语义）→ 敌扩展锁死它平台会崩。
+
+### 2.5 混淆流水线（scripts/obfuscate.mjs）
+
+五层：① 强混淆（CFF 0.4 / DCI off / base64 字符串矩阵 1 层包装 / splitStrings 32 / unicodeEscape / renameGlobals / transformObjectKeys / **seed 20261024**）→ ② GZIP 9 → ③ XOR 随机 32B 密钥 → ④ FNV-1a 完整性校验（篡改即拒执行）→ ⑤ 自解包加载器（内嵌 pako inflate，load 后 requestIdleCallback 调度执行——挂载开销挪出页面加载路径）。构建期双层字节级自验。调试构建 `VAIMOD_DEBUG_BUILD=1` 直出不混淆；混淆剔除开关 `VAIMOD_OBF_NO=controlFlowFlattening,...`。
+
+---
+
+## 3. 版本史（关键节点）
+
+| 版本 | 提交 | 内容 |
+|---|---|---|
+| CSense v3 | `1f1f4b6` `ea29441` | VA 加固（防检测 10 项 + 拦截账本）；移除外挂元素护盾 |
+| 审计修复 | `f647dd1` | 3 真 Bug：toString 白名单缺口 8 处 / sendBeacon 错挂实例 / Location.prototype.assign 死代码 |
+| 飞书 v3 | `7884b1e` | 拦截算法整体置换 + botId 完整显示 + 自动登记 |
+| VM 通道 | `582ab9d` | fiber 五策略 + ccw-sanitize（CSRT 移植）+ 变量锁访问器化 |
+| 五层混淆 | `13eaab4` `ff340c3` | XOR+OB+GZIP+加固流水线；selfDefending 爆栈实锤禁用 |
+| v28 | `3b93923` | 性能治理第一轮（bind 定长分派 / 巡检限频） |
+| v29 | `ac4ca70` | UI 大收敛（删系统/工具页，Tab 只剩 变量/云数据/飞书）+ sanitizePlain |
+| v30 | `ff4fc91` | csp-guard 新模块（butterAny 增量） |
+| v33 | `86c2f5e` | 变量锁定失效修复（emit 判重摘要缺锁定状态） |
+| v35 | `e272faa` | 隐身修复（window 零 VM 键 / wrapNative 全量 markNative）+ 载入器 load 后调度 |
+| v36/v37 | `6d5a032` | YinSecurity 拦截外挂完全反制 + 毫秒级加载（P2 调优 1780→607KB） |
+| v38 | `c5ce3d1` | VM 泄露全面清零（差分探针 8 项修复，window 新增键 5→0）+ 挂载 3135→~1400ms |
+| v39 | `87ccdde` | 通用扩展反制（ext-sanitize）+ 云数据逐条锁循环 + load-accel + dom-watch 合一 + 固定 seed |
+| v42 | `9cd0121` `eb84016` | 反制层脱离 UI 桥接独立生效（startVmProbe）+ verify-artifact-behavior 闭环 |
+| v43 | `fe210fa` `0389e40` | 防篡改 10 法全覆盖（ext-antitamper）+ 飞书直链上传修复（PostObject 协议） |
+| **v44** | `4e0310a` `d8c9cb8` | **toStrig 致命崩溃修复 + 零全局污染加固**（详见 §6.1） |
+
+---
+
+## 4. 平台机制（CCW / Gandi，跨项目通用）
+
+- **装载自定义扩展的 URL 参数是 `ext` 不是 `gext`**（平台源码实锤；触发在 PROJECT_LOADED 之后，长期生效靠 project.json 的 `extensionURLs`）。
+- 扩展 js 必须 `text/javascript` MIME（平台按 module 装载，sha256 比对看不出 MIME 错）。
+- 积木参数占位符用命名形式 `[ARG]`，写 `%1` 抛 `Message index %1 out of range`。
+- 判"扩展装没装上"最可靠判据：中文显示名出现在 `document.body.innerText`。
+- **拦截/改写扩展积木返回值 = 包装 `runtime._primitives['<EXTID>_<opcode>']`**（实时查表，事后包装即刻生效）。⚠️ 平台在 register() 内部就 bind 好存进 `_primitives` → 事后**拿不到扩展实例**（`_loadedExtensions` 存的是 serviceName 字符串）；包装器里也拿不到 `this`——要读实例字段的逻辑只能"再调一次 orig"间接取。hook `extensionManager.register` 必须 document-start。
+- **CCWMMO = Colyseus 0.15 客户端**（扩展 id `CCWMMO`，56 积木；`setPlayerState` 无白名单校验可直接塞 uuid，但服务端权威需同时包装读原语）。身份改写必须"全面"覆盖 10 个读原语 + hook `startHatsWithParams` + `fixClones()`，漏一个用户就能感知。
+- **`community_getUserValue` 按参数分发**（`"1".."9"` = Id/名字/UUID/头像/星座/关注/粉丝/被赞/性别），不是常量。
+- 飞书上传走 ccw 官方 PostObject：`POST https://community-web.ccw.site/storage/post-policy`（body 六字段含 contentHash=文件 MD5；鉴权 sessionStorage `__xigua_client_token__`）→ XHR FormData POST COS → `resourceUrl` 直链。旧路径（window.oss / catbox / 0x0.st / uguu）全灭，勿回退。
+
+---
+
+## 5. 本机环境约束（Windows）
+
+### 网络 / Git
+- **git push 协议通道标准解法 = GitHub Git Data API 推送器**（`D:\Desktop\gh-api-push.mjs`，2026-12-16 重建并冒烟通过）。背景：2026-10 时代理只放行 api.github.com、github.com CONNECT 502；2026-12 环境为 env 代理 `127.0.0.1:11050` + curl 需 `--ssl-revoke-best-effort`（schannel 吊销检查必失败 CRYPT_E_NO_REVOCATION_CHECK）。无论网络形态如何变化，**API 推送器始终可用且 SHA 与本地逐字节一致**，作为标准通道。
+- curl 访问 GitHub 一律加 `--ssl-revoke-best-effort`；代理端口会随环境漂移（12040→11050），探测方式 `exec 3<>/dev/tcp/127.0.0.1/<port>`。
+- GCM 位置随 WorkBuddy PortableGit 版本升级而迁移（2026-12 现役：`C:\Users\zuoyouyou\.workbuddy\binaries\PortableGit\versions\1.3.0\mingw64\bin\git-credential-manager.exe`，2026-10 时在 E:\WorkBuddy\...）→ **不要写死路径**，动态定位（gh-api-push.mjs 已内置 resolveGcm）。**取凭据必须带 `username=Maxkore-Geek`**（凭据库有 4 个 github.com 条目，不带 username 进交互 → SIGTERM 无输出）。
+- SSH 通道不可用（`~/.ssh` key 认证身份恒为 chen-shi1，对 VaIMod/VaIMod 无写权限）。
+- `gh` CLI 未装；CI 状态查 `api.github.com/repos/VaIMod/VaIMod/actions/runs?nocache=<随机>`（不带随机参数命中缓存）。
+- commit 沙箱内可正常完成；deploy/push/真机探针需沙箱外。
+- 代理偶发 502 抖动（几分钟自愈）：`push | tail` 管道吞退出码，重试判定必须用 `$?`。
+
+### 工具链
+- 托管 Node：`C:/Users/zuoyouyou/.workbuddy/binaries/node/versions/22.22.2-*/node.exe`（旧 22.22.2-5 已不存在）。
+- bash 缺 coreutils（head/tail/tr 部分不可用），且 bash 会弄坏 `node -e` 里的转义 → **复杂脚本一律写成 .mjs 文件跑**。
+- PowerShell 工具 stdout 不回显 → 写文件再 Read。
+- 长命令前台会被 watchdog SIGTERM → 一律后台托管。
+- 沙箱拦截：`sc.exe`、`Add-Type`、`Start-Process` 拉 shell；需要提权时把手动命令交给用户。
+- 浏览器自动化：本机只有 Edge。Edge headless 截图直连最稳（`--headless --screenshot --force-prefers-reduced-motion`，不加 reduced-motion 会被入场动画 opacity:0 干扰）。agent-browser 易僵死；bsk daemon 需后台托管且每次调用带 `BSK_AUTO_START=0`。
+- Rust 工具链：cargo 1.98.1（PATH 需带 `~/.cargo/bin`）；Dev-C++ 32 位 MinGW32 污染 PATH 的修复法见 2026-10-01 日志（x64 as.exe 补进 rustup self-contained）。
+- MSYS PATH：`export PATH="D:/foo:$PATH"` 会被丢弃，必须 POSIX 风格 `/d/foo`。
+
+### 文件
+- ⛔ **用户工作日志 `D:\Desktop\工作日志.js` 永不编辑**。
+- 桌面在 `D:\Desktop`；本机有 VirtualBox 7.2.6 / VMware 26，清理模拟器时 `system32\DRIVERS\VBox*.sys` 是 Oracle 的绝不能删。
+
+---
+
+## 6. 经验教训（精华，按主题）
+
+### 6.1 v44 toStrig 事故（最重要）
+- 根因：我方曾全局替换 `Function.prototype.toString` + 劫持 `.bind` → 第三方反篡改 SDK（加载时存原生引用+原型装别名 `toStrig`，稍后比对 `!== saved` 判被 hook → 对抗分支恢复原生并清别名）→ 业务代码 `Function.toString.bind(x).toStrig(...)` 抛 TypeError 崩页。
+- 取证方法论：报错坐标逐字符对位（`<anonymous>:1:26` 的第 26 列正好是 `.toStrig` 的 `.`）；bound function 只继承 `[[Prototype]]` 不继承自有属性 → 别名必在 Function.prototype 上；`system:15:716551` 落在我方产物第 14 行内 → 报错就在我方脚本触发链。
+- 修复：函数级 own-property 伪装 + `Function.prototype` 零接触 + bind 劫持退役改定向 VM 构造器捕获 + 原型 Symbol 标记改 WeakSet。性能同步收益：巡检单拍 0.10→0.0132ms（7.6×），bind 热路径 -19%，toString 检测面 -18%。
+
+### 6.2 隐身 / 反检测
+- 包装位置匹配原生特征：原生在原型上的方法挂原型（挂实例 = own property 指纹 + 遮蔽原型杀死后续钩子）。
+- `[LegacyUnforgeable]` 方法（location.assign/replace）不可包装——写代码前 `typeof Location.prototype.assign` 实证。
+- 探针判"钩子在位"用**引用恒等**，别用 toString 字符串（全链伪装 native 后字符串判据必然失效）。
+- permissions 伪造的正确姿势是**镜像真实值**（自相矛盾本身是指纹）。
+- 不留可枚举指纹：WeakSet/WeakMap 替代原型 Symbol 标记与实例可枚举属性（v38 差分探针 8 项修复的统一思路）。
+- 间接 eval 载荷顶层 `var` 全漏成 window 键 → 载荷必须包 IIFE；Svelte 全局隔离（uid/版本写 `window.__svelte`）→ vite 构建期替换进模块局部。
+- 只对**已存在的键**设访问器陷阱；给缺失键 defineProperty 访问器 = gopd 形态差分实锤（v38 第 8 通道退役、S1 修复）。
+
+### 6.3 性能方法论
+- 绝对耗时受机器状态影响可达 2 倍 → **同进程交替 A/B（A/B/A 交叉）取中位数**才可判定收益。
+- 区分三类开销：逻辑开销 / 包体解析开销 / 测量顺序偏差（dummy 脚本对照法）。
+- 混淆 megamorphic 调用点固有税 ~0.12ms/call；极端混淆强度 vs 运行时性能物理互斥（rc4 解码链是大头）。
+- 混淆配置随机 seed 曾致同代码挂载差 1.4 倍 → 固定 seed 是性能基线可复现的前提。
+- 性能修复里"跳过快照同步"这类小优化会引入语义回归——快速通道语义必须保留。
+- M1 已知权衡：全量混淆下 3000 节点挂载 +2~3s（保护优先，用户拍板维持）。
+
+### 6.4 测试 / 探针设计
+- 产物验证禁用 `node:vm` 独立 context（跨 realm 内建对象不同 → `pageHidden()` 假阴性）；用 **jsdom 同 realm**（jsdom ^26.1.0 已进 devDependencies）。
+- 时间压缩：把 400ms/2000ms 巡检延时压到 25ms，保留真实定时器语义（产物内部 `await setTimeout` 纯虚拟时钟会死锁）。
+- 探针造攻击样本要走**未挂钩路径**（DOMParser / Range.insertNode）——前面的钩子会把常规 API 造样本的路也拦掉。
+- 混淆产物随机 XOR 密钥 → 字节级比对无效；但固定 seed 下第一层（stage A）跨构建可复现，可作对照基线。
+- 判"FAIL 是不是自己引入的"：给新段加 localStorage 开关 → baseline 副本对比跑（比 git stash 安全）。
+- 中断恢复后必须先 `svelte-check` 全量收敛再继续（Svelte 模板局部删除极易留孤儿闭合标签）。
+
+### 6.5 沙箱保真度 / 假阴性
+- `Document.prototype.hidden` 等跨 realm 差异会让守卫 tick 提前 return，表现为"反制层没跑"——假阴性比崩溃更危险。
+
+---
+
+## 7. 当前状态快照（2026-12-16）
+
+- HEAD `d8c9cb8`（v44 release），工作区干净，与远端一致。
+- 全量回归（v44 交付时）：tostring-safety 26/26 · antitamper 19/19 · ext-registry 47/47 · guard-chain 12/12 · hardlock 15/15 · hardlock-ab 反制成立 · sideeffect 9/9 · upload 16/16 · verify-artifact 19/19 · check 0 错 · tsc 通过 · CI #89/#90 success。
+- 线上 Pages 产物与本地 dist 逐字节一致（CI 同管线构建）；云端版本 44。
+- 性能基线：巡检单拍 0.0132ms（2s 周期占用 0.0007%）。
+
+### ⚠️ 交接缺口（已知丢失项）
+- 旧 workspace（含 `vaimod-verify/` 全套与 probe-yinsec / leakdeep / stealth / csp / lock / obf-hardened / net-firewall / va-hardening / ui-guard / alias-config / config-v2 / default-tabs / tabs / mount-aba / gensan / run-all.sh）**已随 workspace 清理丢失**。现役探针 = 仓库 `scripts/` 下 9 个 + verify-artifact-behavior。重建规格见各日志与 `docs/SKILLS.md` §9。
+- `D:\Desktop\gh-api-push.mjs` 原件已丢失，2026-12-16 按 MEMORY.md 记载的方法重建（用法见 SKILLS.md §7）。
+- `docs/TODO.md` 为用户维护的待办，接手任务前先读。
+
+---
+
+## 8. 已知权衡与用户偏好
+
+- 极端混淆强度 > 运行时性能（M1 权衡，用户拍板维持）。
+- `Function.prototype.toString.call()` 可读包装源码的取舍被接受（换第三方自检面零污染）。
+- VaIMod 不做数据造假类功能；不做"刷量测试"修复/增强。
+- UI 反馈必须修到"具体现象消失"为止；交付看结果不看说辞。
+- 用户偏好「脚本拦截/配置」式解法而非改源码（对宿主站而言）。
