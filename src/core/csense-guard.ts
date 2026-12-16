@@ -36,11 +36,17 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // V2 增量（⑦ VA 加固）：移植外挂脚本「Void Apex v0.1.12」的两套手法。
 // ① 防检测补漏 installVaStealth()——原脚本 DeepStealth 段落里 VaIMod anti-fp
-//    尚未覆盖的指纹/自动化痕迹项（Error 堆栈清痕、selenium/playwright/puppeteer/
+//    尚未覆盖的指纹/自动化痕迹项（selenium/playwright/puppeteer/
 //    cdc_ 等自动化特征抹除、maxTouchPoints/language/getBattery/permissions/
 //    enumerateDevices、screen.colorDepth/pixelDepth、WebRTC iceServers 清空、
 //    chrome.runtime 接口删除）。已覆盖项（UA 画像/时间/canvas/audio/console
 //    静默等）一律不重复装，只补缺口。
+//    【v45 移除】原脚本的「Error 堆栈清痕」（E.stackTraceLimit=5 + 自定义
+//    E.prepareStackTrace 过滤 userscript 帧）已删除：那是全页 Error 语义的
+//    全局改写 —— 任何原生性检测都能用 Error.stackTraceLimit !== 10 /
+//    Error.prepareStackTrace !== undefined 一步确认环境被 hook；且每次读取
+//    .stack 都进我方 JS 格式化（probe 报错密集时直接拖慢页面）。恢复 V8 原生
+//    Error 才是「零检测面」的正确姿势。
 // ② 拦截自愈 installInterceptorWatchdog()——原脚本用 hooked WeakSet + Proxy.wrap
 //    给「被自己包过的函数」记账；这里同构地把 csense-guard 装的全部咽喉登记成
 //    账本，低频比对：一旦被第三方还原成**原生函数**（CSense 或恶意脚本的反反制）
@@ -618,23 +624,6 @@ const AUTOMATION_KEYS = [
  */
 const AUTOMATION_GENERIC = new Set(['spawn', 'emit', 'Buffer']);
 
-/** 堆栈帧是否来自 userscript / 浏览器扩展（清痕口径） */
-const STEALTH_FRAME_RE = /userscript|chrome-extension|moz-extension|extension:\/\/|vaimod|csense/i;
-
-function isStealthFrame(frame: unknown): boolean {
-  try {
-    const cs = frame as {
-      getFileName?: () => string | null | undefined;
-      getFunctionName?: () => string | null | undefined;
-    };
-    const file = String(cs.getFileName?.() ?? '');
-    const fn = String(cs.getFunctionName?.() ?? '');
-    return STEALTH_FRAME_RE.test(file) || STEALTH_FRAME_RE.test(fn);
-  } catch {
-    return false;
-  }
-}
-
 /** 在宿主/原型上定义一个只读 getter（失败静默；幂等） */
 function defineGetter(target: object, prop: string, value: () => unknown): boolean {
   try {
@@ -659,36 +648,9 @@ function installVaStealth(): void {
   vaStealthInstalled = true;
   const done: string[] = [];
 
-  // ① Error 堆栈清痕（原脚本：stackTraceLimit=5 + prepareStackTrace 过滤自身帧）
-  try {
-    const E = Error as unknown as {
-      stackTraceLimit?: number;
-      prepareStackTrace?: (err: Error, frames: unknown[]) => unknown;
-    };
-    if (typeof E.stackTraceLimit === 'number') E.stackTraceLimit = 5;
-    if (typeof E.prepareStackTrace !== 'function') {
-      E.prepareStackTrace = function (err: Error, frames: unknown[]): unknown {
-        try {
-          const kept = Array.isArray(frames) ? frames.filter((f) => !isStealthFrame(f)) : [];
-          let out = String(err);
-          for (const f of kept) {
-            try {
-              const s = (f as { toString?: () => string }).toString?.();
-              if (s) out += '\n    at ' + s;
-            } catch {
-              /* ignore */
-            }
-          }
-          return out;
-        } catch {
-          return String(err);
-        }
-      };
-      done.push('error-stack');
-    }
-  } catch {
-    /* ignore */
-  }
+  // ① 已删除（v45）：原 Error 堆栈清痕（stackTraceLimit=5 + prepareStackTrace）
+  //    是对全页 Error 语义的全局改写，本身就是最醒目的 hook 证据（原生性检测
+  //    一步命中），且每次读 .stack 都要进 JS 格式化。保持 V8 原生 Error。
 
   // ② 自动化框架特征抹除（selenium / playwright / puppeteer / cdc_ 等）
   try {

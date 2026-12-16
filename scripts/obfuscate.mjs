@@ -32,10 +32,17 @@ const STAGE_A_OPTIONS = {
   // 小包装免于状态机税：DOM 钩子每次调用省掉一层 switch 调度
   deadCodeInjection: false, // P2 调优：DCI 只膨胀体积+分支数，防还原价值远低于 CFF
   deadCodeInjectionThreshold: 0.25,
-  // 反动态调试：debugger 陷阱（初始 + 定时器续排）。headless/正常浏览零感知，
-  // 仅在 DevTools 附着时产生暂停对抗。
-  debugProtection: true,
-  debugProtectionInterval: 4000,
+  // 【v45 禁用 debugProtection】三重问题，勿再开：
+  //  ① 性能：模板是 `debuggerProtection(++counter)` 无限递归 + 每次递归用
+  //     `.constructor('debu' + 'gger')` 现编译一个 Function；配合
+  //     debugProtectionInterval 每 4s 重跑一整轮深递归，是「页面巨卡」的
+  //     头号来源（JS 层每次迭代都要进 Function 构造器 + debugger 语句）。
+  //  ② 检测面：正常加载就会持续产生 `Function` 构造器（V8 栈里表现为 eval at）
+  //     —— 平台的「第二防守方」正是靠 hook Function/prototype 构造面反抓
+  //     动态代码（实锤：栈里 `_0x1a21d4 → eval(probe) → Function.prototype.toString`）。
+  //  ③ 反调试价值有限：打开 DevTools 才会暂停，且源码/断点早已能看穿。
+  // 反反混淆职责由 CFF + 字符串数组(base64)+splitStrings+renameGlobals 承担。
+  debugProtection: false,
   disableConsoleOutput: false,
   identifierNamesGenerator: 'hexadecimal',
   numbersToExpressions: false, // 数字常量不再表达式化：热路径里的每次数字字面量都省一次运算
@@ -45,8 +52,8 @@ const STAGE_A_OPTIONS = {
   // selfDefending 禁用（真 Bug 实锤，勿再开）：其自检对自身 toString 跑
   // 灾难性回溯正则 (((.+)+)+)+$，MB 级函数体直接打爆 V8 正则栈
   // → RangeError: Maximum call stack size exceeded（小样本探针发现不了，
-  //   只有真实 bundle 冒烟能暴露）。防美化/防还原职责由 CFF+DCI+rc4+
-  //   renameGlobals+transformObjectKeys+debugProtection 共同承担。
+  //   只有真实 bundle 冒烟能暴露）。防美化/防还原职责由 CFF+base64 字符串数组+
+  //   splitStrings+renameGlobals+transformObjectKeys 共同承担。
   simplify: true,
   // 切片粒度 16 → 32：条目数减半 → stringArray 旋转/洗牌/索引位移的
   // 初始化与每次索引换算成本同步下降，防 grep 特征的粒度仍然够碎。

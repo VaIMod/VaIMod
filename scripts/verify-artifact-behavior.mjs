@@ -519,6 +519,11 @@ async function main() {
   const PRE_BIND = Function.prototype.bind;
   const PRE_FN_SYMBOLS = Object.getOwnPropertySymbols(Function.prototype).length;
   const PRE_FN_NAMES = Object.getOwnPropertyNames(Function.prototype).length;
+  // v45：Error 原生语义红线（旧版 csense-guard 装过 stackTraceLimit=5 +
+  // 自定义 prepareStackTrace，是可被「原生性检测」一步命中的全局改写）
+  const PRE_ERR_LIMIT = Error.stackTraceLimit;
+  const PRE_ERR_PREP = Error.prepareStackTrace;
+  const PRE_ERR_NAMES = Object.getOwnPropertyNames(Error).length;
   let execError = null;
   try {
     // eslint-disable-next-line no-new-func
@@ -564,6 +569,50 @@ async function main() {
       '第三方式探针可用（Function.toString.bind(x) 不炸）',
       typeof bound.toStrig !== 'undefined' || typeof Function.prototype.toString === 'function',
       'bind 链路正常',
+    );
+  }
+
+  // ⓿′ 原生性红线：Error 堆栈语义不得被改写（v45）
+  add(
+    'Error.stackTraceLimit 未被改写',
+    Error.stackTraceLimit === PRE_ERR_LIMIT,
+    `${PRE_ERR_LIMIT} → ${Error.stackTraceLimit}`,
+  );
+  add(
+    'Error.prepareStackTrace 未被安装/替换',
+    Error.prepareStackTrace === PRE_ERR_PREP,
+    Error.prepareStackTrace === PRE_ERR_PREP ? '原生' : '已被替换',
+  );
+  add(
+    'Error 无新增自有属性',
+    Object.getOwnPropertyNames(Error).length === PRE_ERR_NAMES,
+    `${PRE_ERR_NAMES} → ${Object.getOwnPropertyNames(Error).length}`,
+  );
+  {
+    // 原生栈：函数帧完整保留（旧实现会按 userscript 正则过滤掉帧 / 截到 5 帧）
+    const stackOf = () => {
+      function stackProbeL3() {
+        throw new Error('stack-probe');
+      }
+      function stackProbeL2() {
+        stackProbeL3();
+      }
+      function stackProbeL1() {
+        stackProbeL2();
+      }
+      try {
+        stackProbeL1();
+      } catch (e) {
+        return String(e && e.stack ? e.stack : '');
+      }
+      return '';
+    };
+    const st = stackOf();
+    const lines = st.split('\n');
+    add(
+      'Error.stack 原生格式化（保留 l1/l2/l3 帧）',
+      st.includes('stackProbeL3') && st.includes('stackProbeL2') && st.includes('stackProbeL1') && lines.length >= 5,
+      `frames=${lines.length - 1}`,
     );
   }
 
