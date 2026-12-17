@@ -15,7 +15,7 @@ import { getSecureGuard, SECURE_PREFIX } from './secure-guard';
 import { getSigGuard } from './sig-guard';
 import { VpnChannel } from './vpn';
 
-import { auditOutbound } from './vpn-audit';
+import { auditInbound, auditOutbound } from './vpn-audit';
 import { ztna } from './ztna';
 import {
   captureFromLoadInput,
@@ -46,6 +46,12 @@ interface LockEntry {
   value: ScratchValue;
   interval: number;
   lastWrite: number;
+}
+
+interface VarLike {
+  name?: unknown;
+  value?: unknown;
+  isCloud?: unknown;
 }
 
 /**
@@ -85,6 +91,30 @@ interface ChannelStat {
   lastWin: number;
 }
 
+/**
+ * v46 变量发射增量缓存条目（每个原生 variable 对象一条，跨 tick 复用）。
+ * 目的：把「判重扫描 + 重建整表」两次全量遍历合并为一次遍历 + 零分配复用——
+ * 只有真正变化的变量才构造新 ScratchVariable 对象，未变化的直接复用旧引用，
+ * Svelte keyed each 因此跳过整行更新；同时避免 6000 变量判重字符串的逐 tick 分配。
+ */
+interface VarCacheEntry {
+  obj: ScratchVariable;
+  rawRef: unknown;
+  clean: ScratchValue;
+  name: string;
+  targetName: string;
+  isCloud: boolean;
+  locked: boolean;
+  isList: boolean;
+  lockSnapshot: ScratchValue | null;
+  stamp: number;
+  idx: number;
+}
+
+interface VarCacheBucket {
+  map: Map<string, VarCacheEntry>;
+}
+
 export class ScratchVM {
   readonly options: Required<Pick<BridgeOptions, 'pollInterval' | 'connectTimeout'>> &
     Omit<BridgeOptions, 'pollInterval' | 'connectTimeout'>;
@@ -94,7 +124,6 @@ export class ScratchVM {
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private pollWorker: Worker | null = null;
   private tickUrl: string | null = null;
-  private snapshot = '';
   private listeners = new Set<BridgeListener>();
 
   private locks = new Map<string, LockEntry>();
@@ -102,8 +131,12 @@ export class ScratchVM {
   private frozenVars = new WeakMap<object, FrozenVarState>();
   // 反向索引（variableId → variable 对象）：WeakMap 不可枚举，按 id 解锁/全清要靠它
   private frozenIndex = new Map<string, object>();
-  // 上一轮下发的变量对象（键 = targetId:id），用于引用复用，见 getVariables()
-  private varRefCache = new Map<string, ScratchVariable>();
+  // 上一轮下发的变量对象缓存（按 target 对象 → 变量 id 增量复用，见 collectVariables）
+  private varCacheByTarget = new WeakMap<object, VarCacheBucket>();
+  private varCacheTargets: unknown[] = [];
+  private varStamp = 0;
+  private lastSecureKey = '';
+  private lastSecureList: ScratchVariable[] | null = null;
   // 项目原始值基线（键 = targetId:id）：连接后首次读取时快照一次
   private originValues = new Map<string, ScratchValue>();
   private originCaptured = false;
@@ -170,7 +203,7 @@ export class ScratchVM {
       this.clearAllLocks();
       this.channel.destroy();
       this.channel = VpnChannel.create();
-      this.snapshot = '';
+      this.resetVariableCache();
       this.setStatus(BridgeStatus.Disconnected, '安全边界异常，请重新连接');
     } catch {
       /* ignore */
@@ -282,73 +315,259 @@ export class ScratchVM {
     this.clearAllLocks();
     ccwDataStore.reset();
     this.channel.destroy();
-    this.snapshot = '';
     // 换作品 / 断连：原始值基线与对象缓存都失去意义，清掉以便下次连接重新记录
     this.originValues.clear();
     this.originCaptured = false;
-    this.varRefCache.clear();
+    this.resetVariableCache();
     // 吊销 SDP 凭证：断开后所有访问一律拒绝（零信任）
     ztna.reset();
     this.setStatus(BridgeStatus.Disconnected);
   }
 
-  getVariables(): ScratchVariable[] {
+  /** 清空变量增量缓存（断连 / 隔离 / 换作品时） */
+  private resetVariableCache(): void {
+    this.varCacheByTarget = new WeakMap<object, VarCacheBucket>();
+    this.varCacheTargets = [];
+    this.lastSecureKey = '';
+    this.lastSecureList = null;
+  }
+
+  /**
+   * 变量增量采集（getVariables / 变量轮询共用，单次遍历 vm.targets）：
+   *  - 直接读 vm.runtime.targets，经 normalizeValue + auditInbound 清洗（与原
+   *    SecureVm.snapshotVariables 语义一致：标量原样、非法列表项剔除、空值转 ''）；
+   *  - 与上一轮缓存逐项比对：未变化的变量复用旧 ScratchVariable 引用（Svelte
+   *    keyed each 直接跳过整行），只有变化的变量才新建对象；
+   *  - 返回 changed = 是否有任何可见变化（值 / 名称 / 目标名 / 云标记 / 锁定 /
+   *    增删 / 顺序 / 安全变量），供轮询判重，省掉旧版 scanVariablesKey 的整表
+   *    字符串拼接（每 tick 一次大分配）与二次全量快照。
+   */
+  private collectVariables(): { list: ScratchVariable[]; changed: boolean } {
+    const out: ScratchVariable[] = [];
     // 零信任持续验证：凭证失效/隔离态直接拒绝（不泄露数据）
-    if (!ztna.verify('read')) return [];
-    // 安全 VM 架构：读链路统一走 SecureVm 结构感知快照（入站清洗 + 防注入），
-    // 替代手写 targets 遍历——沙盒安全快照在此真正进入核心读路径。
+    if (!ztna.verify('read')) return { list: out, changed: false };
     const secureVm = this.channel.getSecureVm();
-    if (!secureVm) return [];
-    const result: ScratchVariable[] = [];
-    // 只保留本轮出现过的键：被删除的变量自然淘汰，缓存不会无限增长
-    const nextCache = new Map<string, ScratchVariable>();
-    for (const s of secureVm.snapshotVariables()) {
-      const lock = this.locks.get(s.id);
-      const isList = Array.isArray(s.value);
-      const kind: ScratchVariable['kind'] = isList ? 'list' : 'variable';
-      const value = lock ? lock.value : s.value;
-      const targetName = s.targetName || '舞台';
-      const isLocked = Boolean(lock);
-      const ck = s.targetId + ':' + s.id;
-      const prev = this.varRefCache.get(ck);
-      // 渲染相关字段逐项比对；列表内容按值比对（引用必然不同），标量直接比引用
+    if (!secureVm) return { list: out, changed: false };
+    const vm = secureVm.raw as {
+      runtime?: {
+        targets?: Array<{
+          id?: string;
+          getName?: () => string;
+          variables?: Map<string, VarLike> | Record<string, VarLike>;
+        }>;
+      };
+    } | null;
+    const targets = vm?.runtime?.targets;
+    if (!targets) return { list: out, changed: false };
+
+    const stamp = ++this.varStamp;
+    let changed = false;
+    let idx = 0;
+
+    // 目标增删 / 顺序变化检测（与原整表摘要语义一致：目标顺序变化也属可见变化）
+    const prevTargets = this.varCacheTargets;
+    let targetsDirty = prevTargets.length !== targets.length;
+    for (let i = 0; i < targets.length; i++) {
+      if (prevTargets[i] !== targets[i]) {
+        targetsDirty = true;
+        break;
+      }
+    }
+    if (targetsDirty) {
+      changed = true;
+      this.varCacheTargets = targets.slice();
+    }
+
+    let bucket: VarCacheBucket | null = null;
+    let targetId = '';
+    let targetName = '';
+    let seen = 0;
+
+    const consider = (id: string, variable: VarLike | undefined): void => {
+      if (!variable || typeof variable.name !== 'string' || !bucket) return;
+      const name = variable.name;
+      const isCloud = Boolean(variable.isCloud);
+      const lock = this.locks.get(id);
+      const locked = lock !== undefined;
+      const raw = variable.value;
+      const prev = bucket.map.get(id);
+      const entryIdx = idx++;
+
       if (
         prev &&
-        prev.name === s.name &&
-        prev.kind === kind &&
-        prev.isCloud === s.isCloud &&
-        prev.targetId === s.targetId &&
+        prev.name === name &&
         prev.targetName === targetName &&
-        prev.isLocked === isLocked &&
-        ScratchVM.sameValue(prev.value, value)
+        prev.isCloud === isCloud &&
+        prev.locked === locked
       ) {
-        nextCache.set(ck, prev);
-        result.push(prev);
-        continue;
+        // 值未变快速通道：
+        //  解锁态：标量按引用恒等（原始值不可变）；列表按内容比对（原始数组可能被就地改）
+        //  锁定态：展示值 = lock.value，比内容；列表种类按原始值类型确认
+        if (locked) {
+          const lv = lock!.value;
+          if (
+            prev.isList === Array.isArray(raw) &&
+            prev.lockSnapshot !== null &&
+            ScratchVM.sameValue(prev.lockSnapshot, lv)
+          ) {
+            if (prev.idx !== entryIdx) changed = true;
+            prev.stamp = stamp;
+            prev.idx = entryIdx;
+            out.push(prev.obj);
+            seen++;
+            return;
+          }
+        } else if (!Array.isArray(raw) && (raw === null || typeof raw !== 'object') && raw === prev.rawRef) {
+          if (prev.idx !== entryIdx) changed = true;
+          prev.stamp = stamp;
+          prev.idx = entryIdx;
+          out.push(prev.obj);
+          seen++;
+          return;
+        } else if (
+          Array.isArray(raw) &&
+          Array.isArray(prev.clean) &&
+          ScratchVM.sameValue(raw, prev.clean)
+        ) {
+          if (prev.idx !== entryIdx) changed = true;
+          prev.stamp = stamp;
+          prev.idx = entryIdx;
+          out.push(prev.obj);
+          seen++;
+          return;
+        }
+      }
+
+      // 值/元信息有变化（或首次出现）：走与 SecureVm 相同的清洗口径
+      const clean = auditInbound(normalizeValue(raw));
+      const isList = Array.isArray(clean);
+      const value: ScratchValue = locked ? lock!.value : clean;
+      const shownTarget = targetName || '舞台';
+      let entry = prev;
+      if (
+        entry &&
+        ScratchVM.sameValue(entry.obj.value, value) &&
+        entry.isList === isList &&
+        entry.locked === locked &&
+        (!locked || !Array.isArray(value) || (entry.lockSnapshot !== null && ScratchVM.sameValue(entry.lockSnapshot, value)))
+      ) {
+        // 清洗后展示值不变（如 String(obj) 等值变换）：复用旧对象，仅刷新原始引用缓存
+        if (entry.idx !== entryIdx) changed = true;
+        entry.rawRef = raw;
+        entry.clean = clean;
+        entry.name = name;
+        entry.targetName = targetName;
+        entry.isCloud = isCloud;
+        entry.lockSnapshot = locked && Array.isArray(value) ? (value.slice() as ScratchValue) : locked ? value : null;
+        entry.stamp = stamp;
+        entry.idx = entryIdx;
+        out.push(entry.obj);
+        seen++;
+        return;
       }
       const fresh: ScratchVariable = {
-        id: s.id,
-        name: s.name,
-        kind,
+        id,
+        name,
+        kind: isList ? 'list' : 'variable',
         value,
-        isCloud: s.isCloud,
-        targetId: s.targetId,
-        targetName,
-        isLocked,
+        isCloud,
+        targetId,
+        targetName: shownTarget,
+        isLocked: locked,
       };
-      nextCache.set(ck, fresh);
-      result.push(fresh);
+      if (entry) {
+        entry.obj = fresh;
+        entry.rawRef = raw;
+        entry.clean = clean;
+        entry.name = name;
+        entry.targetName = targetName;
+        entry.isCloud = isCloud;
+        entry.locked = locked;
+        entry.isList = isList;
+        entry.lockSnapshot = locked && Array.isArray(value) ? (value.slice() as ScratchValue) : locked ? value : null;
+        if (entry.idx !== entryIdx) changed = true;
+        entry.stamp = stamp;
+        entry.idx = entryIdx;
+      } else {
+        bucket.map.set(id, {
+          obj: fresh,
+          rawRef: raw,
+          clean,
+          name,
+          targetName,
+          isCloud,
+          locked,
+          isList,
+          lockSnapshot: locked && Array.isArray(value) ? (value.slice() as ScratchValue) : locked ? value : null,
+          stamp,
+          idx: entryIdx,
+        });
+      }
+      changed = true;
+      out.push(fresh);
+      seen++;
+    };
+
+    for (let ti = 0; ti < targets.length; ti++) {
+      const target = targets[ti];
+      if (!target || !target.variables) continue;
+      targetId = target.id ?? '';
+      try {
+        targetName = target.getName?.() ?? '';
+      } catch {
+        targetName = '';
+      }
+      let b = this.varCacheByTarget.get(target);
+      if (!b) {
+        b = { map: new Map<string, VarCacheEntry>() };
+        this.varCacheByTarget.set(target, b);
+      }
+      bucket = b;
+      seen = 0;
+      const vars = target.variables;
+      if (vars instanceof Map) {
+        for (const [id, variable] of vars) consider(id, variable);
+      } else {
+        for (const id in vars) consider(id, vars[id]);
+      }
+      // 删除检测：本轮未触及的旧条目 = 变量被移除
+      if (bucket.map.size !== seen) {
+        for (const [k, e] of bucket.map) {
+          if (e.stamp !== stamp) bucket.map.delete(k);
+        }
+        changed = true;
+      }
     }
-    this.varRefCache = nextCache;
-    // 记录项目原始值基线（仅首次，见 captureOrigin 说明）
-    this.captureOrigin(result);
+    bucket = null;
+
     // 合并安全变量（安全扩展的加密存储，解密后展示，可直接修改）
-    const secure = this.secureGuard.list();
-    if (secure.length > 0) result.push(...secure);
-    // 返回明文：遮罩层加解密只发生在真正的传输边界（veil-chain 出网封包），
-    // 变量读链路不再编码——否则 UI 必须对每次都新建的对象做有状态解码，
-    // 一旦多条读取路径（切页 / 事件 / 刷新 / 导入）交错就会重复解码出乱码。
-    return result;
+    if (this.secureGuard.size > 0) {
+      const sk = this.secureGuard.key();
+      if (sk !== this.lastSecureKey) {
+        this.lastSecureKey = sk;
+        this.lastSecureList = this.secureGuard.list();
+        changed = true;
+      }
+      const sec = this.lastSecureList ?? this.secureGuard.list();
+      if (!this.lastSecureList) this.lastSecureList = sec;
+      for (let i = 0; i < sec.length; i++) out.push(sec[i]);
+    } else if (this.lastSecureKey !== '') {
+      this.lastSecureKey = '';
+      this.lastSecureList = null;
+      changed = true;
+    }
+
+    // 记录项目原始值基线（仅首次，见 captureOrigin 说明）
+    if (!this.originCaptured && out.length > 0) this.captureOrigin(out);
+    return { list: out, changed };
+  }
+
+  // 变量读取：返回明文（遮罩层加解密只发生在真正的传输边界 veil-chain 出网封包）。
+  getVariables(): ScratchVariable[] {
+    const res = this.collectVariables();
+    // 首次调用（即使空表）记录基线起点，与原 getVariables 行为一致
+    if (!this.originCaptured) this.captureOrigin(res.list);
+    return res.list;
   }
 
   setVariable(variableId: string, value: ScratchValue, targetId: string): boolean {
@@ -790,7 +1009,7 @@ export class ScratchVM {
     this.emitScheduled = true;
     queueMicrotask(() => {
       this.emitScheduled = false;
-      this.emitVariables();
+      this.emitVariablesList('urgent');
     });
   }
 
@@ -1337,9 +1556,7 @@ export class ScratchVM {
    */
   forceRefreshList(): ScratchVariable[] | null {
     if (!this.connected) return null;
-    this.snapshot = ''; // 清掉变更摘要 → 必然重建列表并下发
-    this.lastEmitAttempt = 0; // 绕过 EMIT_MIN_INTERVAL 节流
-    return this.emitVariablesList();
+    return this.emitVariablesList('force');
   }
 
   /**
@@ -1582,78 +1799,37 @@ export class ScratchVM {
   }
 
   private emitVariables = (): void => {
-    this.emitVariablesList();
+    this.emitVariablesList('auto');
   };
 
   /**
-   * emitVariables 的「带返回值」版本：真的重建了列表就把它交出去，
-   * 否则返回 null（节流命中 / 摘要未变 / 无 vm targets）。
-   * 语义与 emitVariables 完全一致，只是多带一个返回值供面板复用，
-   * 避免调用方再走一次 getVariables() 重建同样的列表。
+   * 变量列表下发（三档节流）：
+   *  - auto：事件/轮询驱动；后台标签/面板收起（paused）、或距上次不足
+   *    EMIT_MIN_INTERVAL 时直接跳过——运行中的作品 targetsUpdate 可高达每帧一次，
+   *    旧实现 100ms 一拍全量重建在 6000 变量下把主线程占满；
+   *  - urgent：本地编辑/锁定等用户动作（scheduleEmit 微任务合并后调用），不受节流；
+   *  - force：面板展开/切页/刷新按钮显式要求重读，绕过 paused/hidden 与节流。
+   * 真正有可见变化才 emit；返回本次下发的列表（未下发返回 null）。
    */
-  private emitVariablesList = (): ScratchVariable[] | null => {
-    const now = Date.now();
-    if (now - this.lastEmitAttempt < ScratchVM.EMIT_MIN_INTERVAL) return null;
-    this.lastEmitAttempt = now;
-    // vm 实例可能被站点重建（重开作品/切页）：轮询 tick 顺手补挂捕获包装。
-    // 已包装时仅一次 WeakSet 命中即返回，零成本。
-    this.installProjectCapture();
-    // 性能：先直接在 vm 上轻量扫描拼摘要（零对象构造、零 JSON 序列化），
-    // 绝大多数轮询 tick 无变化直接返回；只有真正变化才构造变量列表并 emit。
-    const key = this.scanVariablesKey();
-    if (key === this.snapshot) return null;
-    this.snapshot = key;
-    const list = this.getVariables();
-    this.emit({ type: 'variables', payload: list });
-    return list;
+  private emitVariablesList = (
+    mode: 'auto' | 'urgent' | 'force' = 'auto',
+  ): ScratchVariable[] | null => {
+    if (mode !== 'force') {
+      // 面板收起 / 后台标签：无人查看列表，跳过采集与下发（展开/回前台时 force 重读）
+      if (this.paused || trueHidden()) return null;
+    }
+    if (mode === 'auto') {
+      const now = Date.now();
+      if (now - this.lastEmitAttempt < ScratchVM.EMIT_MIN_INTERVAL) return null;
+      this.lastEmitAttempt = now;
+    } else {
+      this.lastEmitAttempt = Date.now();
+    }
+    const res = this.collectVariables();
+    if (!res.changed && mode !== 'force') return null;
+    this.emit({ type: 'variables', payload: res.list });
+    return res.list;
   };
-
-  // 变量状态轻量摘要：直接在 vm.targets 上拼 id+值（含锁定覆盖值），
-  // 与 getVariables 的展示语义一致，用于判断是否有真实变化。
-  private scanVariablesKey(): string {
-    const vm = this.channel.getVm() as {
-      runtime?: { targets?: unknown[] };
-    } | null;
-    const targets = vm?.runtime?.targets as
-      | Array<{
-          variables?:
-            | Map<string, { value?: unknown }>
-            | Record<string, { value?: unknown }>;
-        }>
-      | undefined;
-    if (!targets) return '';
-    // 数组拼接 + 一次性 join：避免字符串 += 的多次中间分配（大列表判重热路径更省 GC）
-    const parts: string[] = [];
-    for (let t = 0; t < targets.length; t++) {
-      const variables = targets[t]?.variables;
-      if (!variables) continue;
-      if (variables instanceof Map) {
-        for (const [id, variable] of variables) {
-          parts.push(id, '\u0001');
-          const lock = this.locks.get(id);
-          const v = lock ? lock.value : variable?.value;
-          parts.push(Array.isArray(v) ? (v as unknown[]).join('\u0002') : String(v), '\u001f');
-        }
-      } else {
-        const entries = variables as Record<string, { value?: unknown }>;
-        for (const id in entries) {
-          parts.push(id, '\u0001');
-          const lock = this.locks.get(id);
-          const v = lock ? lock.value : entries[id]?.value;
-          parts.push(Array.isArray(v) ? (v as unknown[]).join('\u0002') : String(v), '\u001f');
-        }
-      }
-    }
-    // 安全变量摘要（数量少，直接拼入判重）
-    parts.push(this.secureGuard.key());
-    // 锁定集合必须入摘要：锁定/解锁不改变变量值（锁定值=当前值），
-    // 漏掉会导致 emitVariablesList 判重命中旧摘要 → UI 永远收不到
-    // isLocked 变化（锁按钮看似失灵）。无锁时零追加，热路径不受影响。
-    if (this.locks.size > 0) {
-      parts.push('\u0003', [...this.locks.keys()].sort().join(','), '\u001f');
-    }
-    return parts.join('');
-  }
 
   // ===== 运行时变量生命周期（编辑器 / 播放页自动适配） =====
 

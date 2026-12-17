@@ -54,7 +54,11 @@
   // 字面量 Disconnected，导致任何 `status === BridgeStatus.Connected` 比较报
   // 「无重叠类型」。这里用 as 断言保留完整联合。
   let status = $state<BridgeStatus>(BridgeStatus.Disconnected as BridgeStatus);
-  let variables: ScratchVaIMod[] = $state([]);
+  // $state.raw：变量表只做整数组替换（桥接层复用未变对象的引用），不需要 Svelte
+  // 对数千个变量对象逐个做深代理——深代理在每次变量轮询时都要过 Proxy get 陷阱，
+  // 混淆产物下实测占变量面板热路径的大头；raw 模式下未变对象保持引用恒等，
+  // keyed each 只更新真正变化的行。
+  let variables: ScratchVaIMod[] = $state.raw([]);
   let errorMsg = $state('');
   let refreshing = $state(false);
   let minimized = $state(true);
@@ -650,6 +654,7 @@
   $effect(() => {
     return subscribeDisplayNames(() => {
       displayNames = loadDisplayNames();
+      aliasEpoch = aliasEpoch + 1;
     });
   });
   const nameKey = (v: ScratchVaIMod) => ['v', v.targetId, v.id].join(':');
@@ -661,20 +666,28 @@
   // ===== 本地重命名规则表（按真实变量名匹配，见 core/alias-config.ts） =====
   // 与手动别名并存：手动（按 id）优先，其次规则表（按名），最后原名。
   let aliasVer = $state(0);
+  // 别名/规则缓存代次：显示名或规则表变化才失效；变量值轮询只换 value 对象，
+  // 别名结果不变 → 缓存命中，避免每轮对全表每个变量重跑 nameKey join + 规则匹配。
+  let aliasEpoch = $state(0);
   $effect(() => {
     return subscribeAliasConfig(() => {
       aliasVer = aliasVer + 1;
+      aliasEpoch = aliasEpoch + 1;
     });
   });
+  const aliasCache = new WeakMap<ScratchVaIMod, { epoch: number; value: string }>();
   /**
    * 取该变量当前应显示的别名（无别名返回 ''）。
    * 读 `aliasVer` 建立响应式依赖：配置导入/清空后所有引用点自动重算。
    */
   function aliasNameOf(v: ScratchVaIMod): string {
     void aliasVer;
+    const cached = aliasCache.get(v);
+    if (cached && cached.epoch === aliasEpoch) return cached.value;
     const manual = displayNames[nameKey(v)];
-    if (manual) return manual;
-    return resolveAlias(v.name, v.targetName || '') ?? '';
+    const value = manual || (resolveAlias(v.name, v.targetName || '') ?? '');
+    aliasCache.set(v, { epoch: aliasEpoch, value });
+    return value;
   }
   // ===== 变量页：监视器显隐 =====
   const monitorMap = $derived.by(() => {

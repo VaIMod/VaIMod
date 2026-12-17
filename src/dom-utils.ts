@@ -32,6 +32,35 @@ const NODE_TRAV_PROP_PATCHED = new WeakSet<object>();
 const TAG_POOL = ['div', 'div', 'div', 'section', 'article', 'aside', 'main', 'nav', 'header', 'footer'];
 
 const protectedHosts = new Set<HTMLElement>();
+// 与 Set 同步的数组快照：供祖先关系判定做零分配下标遍历（热路径每查询一次，
+// Set 的 forEach / 迭代器都会分配闭包或迭代器对象）。
+const protectedHostList: HTMLElement[] = [];
+
+/**
+ * node 是否可能包含受保护宿主（宿主位于其子树内）。
+ * querySelector / getElementsBy* / TreeWalker 的结果只可能命中宿主本身及其子树；
+ * 宿主直接挂在 body/documentElement 下，因此页面里 99.9% 的元素（React 根容器、
+ * 各类列表节点）都不在宿主祖先链上 —— 命中快路径直接返回原生结果，零遍历零拷贝。
+ */
+function mayContainProtected(node: Node): boolean {
+  for (let i = 0; i < protectedHostList.length; i++) {
+    let p: Node | null = protectedHostList[i].parentNode;
+    while (p) {
+      if (p === node) return true;
+      p = p.parentNode;
+    }
+  }
+  return false;
+}
+
+/** node 是否为某个受保护宿主的直接父节点（children/childNodes 过滤的唯一必要条件） */
+function isHostParent(node: Node | null): boolean {
+  if (!node) return false;
+  for (let i = 0; i < protectedHostList.length; i++) {
+    if (protectedHostList[i].parentNode === node) return true;
+  }
+  return false;
+}
 
 // 已创建 Shadow 根登记表：shadow 为 closed 模式，元素上查不到 shadowRoot，
 // 而 document.querySelectorAll 也不穿透 shadow 边界 —— 需要「在 VaIMod 自己 UI 内部
@@ -274,6 +303,7 @@ function attachFakeToString(fn: object, force = false): void {
 }
 
 export function isProtected(node: Node): boolean {
+  if (protectedHosts.size === 0) return false;
   for (let n: Node | null = node; n; n = n.parentNode) {
     if (n.nodeType === NODE_TYPE_ELEMENT && protectedHosts.has(n as HTMLElement)) {
       return true;
@@ -561,8 +591,8 @@ function healPatches(): void {
   if (!stealthInstalled) return;
 
   if (protectedHosts.size > 0) {
-    for (const node of protectedHosts) {
-      if (!node.isConnected) protectedHosts.delete(node);
+    for (const node of [...protectedHosts]) {
+      if (!node.isConnected) unprotectNode(node);
     }
   }
 
@@ -610,7 +640,8 @@ function patchQueryApis(): void {
   );
   applyPatch(Document.prototype, 'getElementById', (orig) =>
     function (this: Document, elementId: string): HTMLElement | null {
-      return filterSingle(orig.call(this, elementId));
+      const el = orig.call(this, elementId);
+      return el && isProtectedFast(el) ? null : el;
     },
   );
   applyPatch(Document.prototype, 'getElementsByClassName', (orig) =>
@@ -640,24 +671,33 @@ function patchQueryApis(): void {
     },
   );
 
+  // Element 侧查询快速路径：this 不在宿主祖先链上 → 结果不可能命中宿主，
+  // 直接返回原生结果（不遍历结果、不拷贝 NodeList/HTMLCollection）。
   applyPatch(Element.prototype, 'querySelector', (orig) =>
     function (this: Element, selectors: string): Element | null {
-      return filterSingle(orig.call(this, selectors));
+      const el = orig.call(this, selectors);
+      return el && isProtectedFast(el) ? null : el;
     },
   );
   applyPatch(Element.prototype, 'querySelectorAll', (orig) =>
     function (this: Element, selectors: string): NodeListOf<Element> {
-      return filterNodeList(orig.call(this, selectors));
+      const list = orig.call(this, selectors);
+      if (!mayContainProtected(this)) return list;
+      return filterNodeList(list);
     },
   );
   applyPatch(Element.prototype, 'getElementsByClassName', (orig) =>
     function (this: Element, classNames: string): HTMLCollectionOf<Element> {
-      return filterHTMLCollection(orig.call(this, classNames)) as HTMLCollectionOf<Element>;
+      const list = orig.call(this, classNames);
+      if (!mayContainProtected(this)) return list as HTMLCollectionOf<Element>;
+      return filterHTMLCollection(list) as HTMLCollectionOf<Element>;
     },
   );
   applyPatch(Element.prototype, 'getElementsByTagName', (orig) =>
     function (this: Element, qualifiedName: string): HTMLCollectionOf<Element> {
-      return filterHTMLCollection(orig.call(this, qualifiedName)) as HTMLCollectionOf<Element>;
+      const list = orig.call(this, qualifiedName);
+      if (!mayContainProtected(this)) return list as HTMLCollectionOf<Element>;
+      return filterHTMLCollection(list) as HTMLCollectionOf<Element>;
     },
   );
   applyPatch(Element.prototype, 'getElementsByTagNameNS', (orig) =>
@@ -666,14 +706,15 @@ function patchQueryApis(): void {
       namespaceURI: string | null,
       localName: string,
     ): HTMLCollectionOf<Element> {
-      return filterHTMLCollection(
-        orig.call(this, namespaceURI, localName),
-      ) as HTMLCollectionOf<Element>;
+      const list = orig.call(this, namespaceURI, localName);
+      if (!mayContainProtected(this)) return list as HTMLCollectionOf<Element>;
+      return filterHTMLCollection(list) as HTMLCollectionOf<Element>;
     },
   );
   applyPatch(Element.prototype, 'closest', (orig) =>
     function (this: Element, selectors: string): Element | null {
-      return filterSingle(orig.call(this, selectors));
+      const el = orig.call(this, selectors);
+      return el && isProtectedFast(el) ? null : el;
     },
   );
 }
@@ -805,7 +846,9 @@ function patchTraversalApis(): void {
       expandEntityReferences?: boolean,
     ): TreeWalker {
       const walker = orig.call(this, root, whatToShow, filter, expandEntityReferences) as TreeWalker;
-      wrapTraversal(walker as { nextNode(): Node | null; previousNode(): Node | null });
+      if (mayContainProtected(root)) {
+        wrapTraversal(walker as { nextNode(): Node | null; previousNode(): Node | null });
+      }
       return walker;
     },
   );
@@ -819,7 +862,9 @@ function patchTraversalApis(): void {
       expandEntityReferences?: boolean,
     ): NodeIterator {
       const it = orig.call(this, root, whatToShow, filter, expandEntityReferences) as NodeIterator;
-      wrapTraversal(it as { nextNode(): Node | null; previousNode(): Node | null });
+      if (mayContainProtected(root)) {
+        wrapTraversal(it as { nextNode(): Node | null; previousNode(): Node | null });
+      }
       return it;
     },
   );
@@ -900,17 +945,23 @@ function patchTraversalProperties(): void {
 
   applyAccessorPatch(Node.prototype, 'childNodes', (orig) =>
     function (this: Node) {
-      return filterNodeList(orig.call(this) as NodeListOf<Node>);
+      const list = orig.call(this) as NodeListOf<Node>;
+      if (!isHostParent(this)) return list;
+      return filterNodeList(list);
     },
   );
   applyAccessorPatch(Node.prototype, 'firstChild', (orig) =>
     function (this: Node) {
-      return skipProtectedNode(orig.call(this) as Node | null, (n) => n.nextSibling);
+      const first = orig.call(this) as Node | null;
+      if (!isHostParent(this)) return first;
+      return skipProtectedNode(first, (n) => n.nextSibling);
     },
   );
   applyAccessorPatch(Node.prototype, 'lastChild', (orig) =>
     function (this: Node) {
-      return skipProtectedNode(orig.call(this) as Node | null, (n) => n.previousSibling);
+      const last = orig.call(this) as Node | null;
+      if (!isHostParent(this)) return last;
+      return skipProtectedNode(last, (n) => n.previousSibling);
     },
   );
   applyAccessorPatch(Node.prototype, 'nextSibling', (orig) =>
@@ -926,23 +977,30 @@ function patchTraversalProperties(): void {
 
   applyAccessorPatch(Element.prototype, 'children', (orig) =>
     function (this: Element) {
-      return filterHTMLCollection(orig.call(this) as ArrayLike<Element>);
+      const kids = orig.call(this) as ArrayLike<Element>;
+      if (!isHostParent(this)) return kids as unknown as HTMLCollection;
+      return filterHTMLCollection(kids);
     },
   );
   applyAccessorPatch(Element.prototype, 'childElementCount', (orig) =>
     function (this: Element) {
-      if (protectedHosts.size === 0) return orig.call(this) as number;
-      return filterHTMLCollection(this.children as unknown as ArrayLike<Element>).length;
+      const n = orig.call(this) as number;
+      if (!isHostParent(this)) return n;
+      return filterHTMLCollection(orig.call(this) as ArrayLike<Element>).length;
     },
   );
   applyAccessorPatch(Element.prototype, 'firstElementChild', (orig) =>
     function (this: Element) {
-      return skipProtectedNode(orig.call(this) as Element | null, (n) => n.nextElementSibling);
+      const first = orig.call(this) as Element | null;
+      if (!isHostParent(this)) return first;
+      return skipProtectedNode(first, (n) => n.nextElementSibling);
     },
   );
   applyAccessorPatch(Element.prototype, 'lastElementChild', (orig) =>
     function (this: Element) {
-      return skipProtectedNode(orig.call(this) as Element | null, (n) => n.previousElementSibling);
+      const last = orig.call(this) as Element | null;
+      if (!isHostParent(this)) return last;
+      return skipProtectedNode(last, (n) => n.previousElementSibling);
     },
   );
   applyAccessorPatch(Element.prototype, 'nextElementSibling', (orig) =>
@@ -1031,6 +1089,7 @@ export function uninstallStealth(): void {
   NODE_TRAV_PROP_PATCHED.delete(Node.prototype);
 
   protectedHosts.clear();
+  protectedHostList.length = 0;
 
   rotationHosts.length = 0;
   rotationStarted = false;
@@ -1041,11 +1100,15 @@ export function uninstallStealth(): void {
 }
 
 export function protectNode(node: HTMLElement): void {
+  if (protectedHosts.has(node)) return;
   protectedHosts.add(node);
+  protectedHostList.push(node);
 }
 
 export function unprotectNode(node: HTMLElement): void {
-  protectedHosts.delete(node);
+  if (!protectedHosts.delete(node)) return;
+  const idx = protectedHostList.indexOf(node);
+  if (idx >= 0) protectedHostList.splice(idx, 1);
 }
 
 export interface StealthHost {

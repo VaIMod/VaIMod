@@ -107,6 +107,8 @@ ext-antitamper.ts 10 种反制方法落地（方法 5 别名 opcode 共用 bucke
 | v42 | `9cd0121` `eb84016` | 反制层脱离 UI 桥接独立生效（startVmProbe）+ verify-artifact-behavior 闭环 |
 | v43 | `fe210fa` `0389e40` | 防篡改 10 法全覆盖（ext-antitamper）+ 飞书直链上传修复（PostObject 协议） |
 | **v44** | `4e0310a` `d8c9cb8` | **toStrig 致命崩溃修复 + 零全局污染加固**（详见 §6.1） |
+| v45 | `14841e3` `de68041` | 移除 Error 堆栈全局改写 + 禁用 debugProtection |
+| **v46** | 本轮 perf 提交 | **性能治理第二轮（变量轮询单趟增量缓存 / `$state.raw` / 别名解析缓存 / sanitize 校验缓存 / DOM 宿主快路径）** |
 
 ---
 
@@ -173,6 +175,11 @@ ext-antitamper.ts 10 种反制方法落地（方法 5 别名 opcode 共用 bucke
 - 混淆配置随机 seed 曾致同代码挂载差 1.4 倍 → 固定 seed 是性能基线可复现的前提。
 - 性能修复里"跳过快照同步"这类小优化会引入语义回归——快速通道语义必须保留。
 - M1 已知权衡：全量混淆下 3000 节点挂载 +2~3s（保护优先，用户拍板维持）。
+- Svelte 5 `$state` 深代理数千变量对象 = 性能黑洞：整表只读/引用复用场景一律 `$state.raw`。
+- 变量轮询不要"每拍全量重建 + 字符串摘要"：`collectVariables` 单趟遍历 + 条目级引用/内容/锁定快照比对 + `changed` 标志（无变化不发事件）；面板收起 / `trueHidden()` 时不采集；节流分 `auto(100ms) / urgent / force` 三档。
+- DOM 隐身钩子做宿主祖先链快路径：非插件宿主子树内直接走原生查询/遍历（`mayContainProtected` / `isHostParent`），避免每个 `querySelectorAll`/`children` 都拷贝过滤。
+- 混淆层性能税主要是字符串数组解码（`stringArrayEncoding: base64`）+ CFF；备选方案见 `.perf-profiles` 实验结论：关 CFF 体积 704.9→524.8KB、面板场景 CPU 减半但 `getVariables` 几乎不变 → **CFF 保留、不动混淆强度**（M1 权衡）。
+- 剖析台：`scripts/perf-profile.mjs`（jsdom 同 realm 假 VM，可 `--vars/--targets/--sync-vars/--panel` 控制场景）+ `scripts/perf-parse.mjs`（cpuprofile 按 eval 行号映射回 bundle 源码行）。
 
 ### 6.4 测试 / 探针设计
 - 产物验证禁用 `node:vm` 独立 context（跨 realm 内建对象不同 → `pageHidden()` 假阴性）；用 **jsdom 同 realm**（jsdom ^26.1.0 已进 devDependencies）。
@@ -187,12 +194,12 @@ ext-antitamper.ts 10 种反制方法落地（方法 5 别名 opcode 共用 bucke
 
 ---
 
-## 7. 当前状态快照（2026-12-16）
+## 7. 当前状态快照（2026-12-17 v46 性能治理）
 
-- HEAD `d8c9cb8`（v44 release），工作区干净，与远端一致。
-- 全量回归（v44 交付时）：tostring-safety 26/26 · antitamper 19/19 · ext-registry 47/47 · guard-chain 12/12 · hardlock 15/15 · hardlock-ab 反制成立 · sideeffect 9/9 · upload 16/16 · verify-artifact 19/19 · check 0 错 · tsc 通过 · CI #89/#90 success。
-- 线上 Pages 产物与本地 dist 逐字节一致（CI 同管线构建）；云端版本 44。
-- 性能基线：巡检单拍 0.0132ms（2s 周期占用 0.0007%）。
+- HEAD = 本轮 perf 提交（基于 v45 `de68041`）；本地已构建 `dist/VaIMod.user.js`（704.9KB，CFF 保持开启），**尚未推送 / 发布**。
+- 全量回归（v46 交付时）：verify:artifact 23/23 · tostring-safety 26/26 · antitamper 19/19 · ext-registry 47/47 · guard-chain 12/12 · hardlock 15/15 · hardlock-ab 反制成立 · sideeffect 9/9 · upload 16/16 · probe:perf 巡检 0.0157ms/拍（0.0008%）· check 0 错 0 警 · tsc 通过。
+- v46 性能实测（jsdom，生产混淆产物，`scripts/perf-profile.mjs`）：300 变量 + 运行中改值 + 面板展开 采样窗口 CPU 96.2% → 7.9%（110ms/1395ms，`getVariables` 12→3.57ms）；1000 变量闲置面板收起 采样窗口 15ms/403ms = 3.7%（仅按需 `getVariables` 13.1ms，周期轮询不再全量重建）；面板收起 + 运行中改值 15% → ~2%。
+- 混淆配置维持原强度（CFF true / 0.4、base64 字符串数组、seed 20261024、debugProtection false、selfDefending false），本轮未改 `scripts/obfuscate.mjs` 语义。
 
 ### ⚠️ 交接缺口（已知丢失项）
 - 旧 workspace（含 `vaimod-verify/` 全套与 probe-yinsec / leakdeep / stealth / csp / lock / obf-hardened / net-firewall / va-hardening / ui-guard / alias-config / config-v2 / default-tabs / tabs / mount-aba / gensan / run-all.sh）**已随 workspace 清理丢失**。现役探针 = 仓库 `scripts/` 下 9 个 + verify-artifact-behavior。重建规格见各日志与 `docs/SKILLS.md` §9。

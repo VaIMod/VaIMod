@@ -70,11 +70,32 @@ function isSuspectKey(v: unknown): boolean {
  * 就地伪装：把 fn 的 toString/name/length 改成 native 形态并登记伪源码。
  * template 传入时以它为模板拷贝 name/length（保持签名一致）。
  */
+// 已洗白函数缓存：函数 → { source, name, ownToString }。
+// 巡检循环（500ms × 180s）里同一批 CCW 方法反复出现——已就位时直接跳过所有
+// defineProperty/闭包分配（原实现每拍为每个方法重新创建 toString 闭包并重定义 5 个属性）。
+const sanitizedCache = new WeakMap<object, { source: string; name: string; own: unknown }>();
+
 export function sanitizeInPlace(fn: unknown, template?: unknown): unknown {
   if (typeof fn !== 'function') return fn;
   const tpl = typeof template === 'function' ? template : null;
   const name = tpl ? (tpl as Function).name || (fn as Function).name : (fn as Function).name;
   const source = tpl ? nativeToStringOf(tpl) : `function ${name || ''}() { [native code] }`;
+  const cached = sanitizedCache.get(fn as object);
+  if (cached) {
+    try {
+      if (
+        cached.source === source &&
+        cached.name === name &&
+        Object.getOwnPropertyDescriptor(fn, 'toString')?.value === cached.own &&
+        (fn as Function).name === name &&
+        (fn as Function).length === (tpl ? (tpl as Function).length : (fn as Function).length)
+      ) {
+        return fn;
+      }
+    } catch {
+      /* 校验异常则走完整重装 */
+    }
+  }
 
   try {
     Object.defineProperty(fn, 'toString', {
@@ -119,6 +140,12 @@ export function sanitizeInPlace(fn: unknown, template?: unknown): unknown {
   try {
     const f = fn as { prototype?: unknown };
     if (f.prototype !== undefined) f.prototype = undefined;
+  } catch {
+    /* ignore */
+  }
+  try {
+    const own = Object.getOwnPropertyDescriptor(fn, 'toString')?.value;
+    sanitizedCache.set(fn as object, { source, name, own });
   } catch {
     /* ignore */
   }
