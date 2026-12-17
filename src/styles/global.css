@@ -2976,3 +2976,280 @@
 }
 
 
+
+/* ============ 角色页（ScenePanel，v47） ============ */
+.svp-scene-actions {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.svp-scene-actions .svp-btn {
+  flex: 1 1 auto;
+  white-space: nowrap;
+}
+.svp-scene-targetbar {
+  align-items: center;
+  margin: 0 0 8px;
+}
+.svp-scene-label {
+  font-size: 12px;
+  color: #8a9099;
+  flex-shrink: 0;
+}
+.svp-scene-select,
+.svp-script-select,
+.svp-script-locale {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.3);
+  color: #e6e8ea;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  outline: none;
+  font-family: inherit;
+}
+.svp-scene-select:focus,
+.svp-script-select:focus,
+.svp-script-locale:focus {
+  border-color: var(--svp-primary, #4da3ff);
+}
+.svp-scene-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.svp-scene-chip {
+  max-width: 100%;
+  padding: 4px 9px;
+  font-size: 12px;
+  border-radius: 999px;
+  color: #b7bcc3;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.svp-scene-chip:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #e6e8ea;
+}
+.svp-scene-chip-active {
+  background: rgba(77, 163, 255, 0.2);
+  border-color: rgba(77, 163, 255, 0.55);
+  color: #dcebff;
+}
+.svp-scene-card {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  margin-bottom: 10px;
+}
+.svp-scene-card-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.svp-scene-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: #e6e8ea;
+}
+.svp-scene-tag {
+  font-style: normal;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  color: #b7bcc3;
+  background: rgba(255, 255, 255, 0.08);
+}
+.svp-scene-tag-clone {
+  color: #ffd9a8;
+  background: rgba(255, 159, 10, 0.16);
+}
+.svp-scene-warn {
+  font-size: 12px;
+  color: #ffb3a5;
+  background: rgba(255, 89, 60, 0.12);
+  border: 1px solid rgba(255, 89, 60, 0.35);
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-bottom: 8px;
+  line-height: 1.5;
+}
+.svp-scene-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.svp-scene-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.svp-scene-field > span {
+  flex: 0 0 34px;
+  font-size: 12px;
+  color: #8a9099;
+}
+.svp-scene-num {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  padding: 6px 9px;
+  border-radius: 6px;
+}
+select.svp-scene-num {
+  height: 31px;
+  padding: 0 6px;
+}
+.svp-scene-btns {
+  margin-bottom: 6px;
+}
+.svp-scene-vars {
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding-top: 8px;
+}
+.svp-scene-vars-head {
+  font-size: 12px;
+  font-weight: 600;
+  color: #b7bcc3;
+  margin-bottom: 6px;
+}
+.svp-scene-var {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 2px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 12px;
+}
+.svp-scene-var-name {
+  flex: 0 1 35%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #e6e8ea;
+  font-weight: 600;
+}
+.svp-scene-var-value {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #b7bcc3;
+}
+
+/* ============ 脚本页（ScriptPanel，v47） ============ */
+.svp-script-toolbar {
+  flex-wrap: wrap;
+  row-gap: 8px;
+  align-items: center;
+}
+.svp-script-select {
+  flex: 2 1 170px;
+}
+.svp-script-locale {
+  flex: 0 1 110px;
+}
+.svp-script-stats {
+  font-size: 12px;
+  color: #8a9099;
+  margin: 2px 2px 8px;
+}
+.svp-script-stats-bad {
+  color: #ff9c8f;
+}
+.svp-script-card {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  margin-bottom: 8px;
+  overflow: hidden;
+}
+.svp-script-card-bad {
+  border-color: rgba(255, 89, 60, 0.45);
+  background: rgba(255, 89, 60, 0.06);
+}
+.svp-script-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+}
+.svp-script-title {
+  flex: 1 1 160px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.svp-script-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #e6e8ea;
+  word-break: break-all;
+}
+.svp-script-op {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  color: #8a9099;
+  word-break: break-all;
+}
+.svp-script-blocks {
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  padding: 4px 6px 6px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+.svp-script-line {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.svp-script-line:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+.svp-script-dot {
+  color: #5d636b;
+  flex-shrink: 0;
+}
+.svp-script-label {
+  flex: 1;
+  min-width: 0;
+  word-break: break-all;
+  color: #d3d7dc;
+}
+.svp-script-line-off {
+  background: rgba(255, 89, 60, 0.08);
+}
+.svp-script-line-off .svp-script-label {
+  color: #8a9099;
+  text-decoration: line-through;
+}
+.svp-script-off-tag {
+  flex-shrink: 0;
+  font-style: normal;
+  font-size: 10px;
+  color: #ffb3a5;
+  background: rgba(255, 89, 60, 0.16);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.svp-script-more {
+  padding: 6px 8px 2px;
+}

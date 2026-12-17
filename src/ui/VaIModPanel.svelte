@@ -13,6 +13,8 @@
   import VaIModItem from './VaIModItem.svelte';
   import CcwDataPanel from './CcwDataPanel.svelte';
   import FeishuPanel from './FeishuPanel.svelte';
+  import ScenePanel from './ScenePanel.svelte';
+  import ScriptPanel from './ScriptPanel.svelte';
   import SettingsOverlay from './SettingsOverlay.svelte';
   import PluginTab from './PluginTab.svelte';
   import { pluginRegistry } from '../core/plugin-registry';
@@ -153,7 +155,7 @@
   //（就算作品没有云数据和变量也要能正常使用）。
   // 插件声明了 waitVm：未连接 → 「等待获取vm」；就绪后若声明的 aspect 为空
   //（无任何变量 / 无任何云变量）→ 显示真实的「没有」空态，数据出现才真正挂载。
-  const VM_BUILTIN_TABS: ReadonlySet<string> = new Set(['vars']);
+  const VM_BUILTIN_TABS: ReadonlySet<string> = new Set(['vars', 'scene', 'scripts']);
   type VmGate = 'none' | 'wait' | 'no-vars' | 'no-cloud';
   const activeVmGate = $derived.by<VmGate>(() => {
     if (status !== BridgeStatus.Connected) {
@@ -238,6 +240,8 @@
   // 「需要 VM 的插件和标签页一直显示等待获取vm」是产品语义，不是假动画。
   let ccwPanel: { animateRefresh: () => void } | null = $state(null);
   let feishuPanel: { refresh: () => void } | null = $state(null);
+  let scenePanel: { refresh: () => void } | null = $state(null);
+  let scriptPanel: { refresh: () => void } | null = $state(null);
   // 插件页实例：刷新按钮在插件页调用插件声明的 refresh 钩子
   let pluginTabRef: { refresh: () => void } | null = $state(null);
   let editing = $state(false);
@@ -1359,6 +1363,14 @@
       ccwPanel?.animateRefresh();
       return;
     }
+    if (activeTab === 'scene') {
+      scenePanel?.refresh();
+      return;
+    }
+    if (activeTab === 'scripts') {
+      scriptPanel?.refresh();
+      return;
+    }
     if (bridge.getStatus() !== BridgeStatus.Connected) return;
     // 一次调用拿到「刚重建的列表」并直接复用。
     // 原来这里是 forceRefresh() + getVariables() 两连击：前者内部已重建并 emit 过整份列表，
@@ -1383,6 +1395,12 @@
         // 注意不增 bodyAnimKey——那会把插件页整个重挂载（销毁插件运行状态），
         // 钩子自己负责数据重取/重渲染，才是插件语义下的真刷新。
         pluginTabRef?.refresh();
+        return;
+      }
+
+      // 角色 / 脚本页：各自维护选中目标与草稿，刷新走组件自身的真重读（不重挂载）
+      if (activeTab === 'scene' || activeTab === 'scripts') {
+        whenReady(refreshPageOnEnter);
         return;
       }
 
@@ -1985,6 +2003,12 @@
               {/if}
               {#if activeTab === 'feishu'}
                 <FeishuPanel variables={variables} bind:this={feishuPanel} />
+              {/if}
+              {#if activeTab === 'scene'}
+                <ScenePanel bind:this={scenePanel} {bridge} connected={status === BridgeStatus.Connected} active={!minimized} />
+              {/if}
+              {#if activeTab === 'scripts'}
+                <ScriptPanel bind:this={scriptPanel} {bridge} connected={status === BridgeStatus.Connected} active={!minimized} />
               {/if}
               {#if activePlugin}
                 <!-- 键只含插件 id：其它插件的注册表事件（安装/启停）不重建本页；

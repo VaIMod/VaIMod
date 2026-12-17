@@ -11,12 +11,14 @@ export type LoadMode = 'async' | 'sync';
  * （`docs/plugin-net-firewall.js`）：不导入就完全没有这个功能，
  * 导入后自带一个标签页。
  */
-export type BuiltinTabId = 'vars' | 'ccw' | 'feishu';
+export type BuiltinTabId = 'vars' | 'ccw' | 'scene' | 'scripts' | 'feishu';
 export type TabId = BuiltinTabId | `plug:${string}`;
 
 export const TAB_LABELS: Record<BuiltinTabId, string> = {
   vars: '变量',
   ccw: '云数据',
+  scene: '角色',
+  scripts: '脚本',
   feishu: '飞书',
 };
 
@@ -26,7 +28,7 @@ export interface TabPref {
   enabled: boolean;
 }
 
-export const ALL_TAB_IDS: BuiltinTabId[] = ['vars', 'ccw', 'feishu'];
+export const ALL_TAB_IDS: BuiltinTabId[] = ['vars', 'ccw', 'scene', 'scripts', 'feishu'];
 
 /** 判断是否内置 Tab */
 export function isBuiltinTab(id: string): id is BuiltinTabId {
@@ -92,6 +94,11 @@ const KEY = 'vaimod_settings_v1';
  * v1 → v2：默认面板从「变量/云数据/系统/防火墙」收敛为**只有变量和云数据**。
  * 系统、防火墙、工具、飞书都改为默认关闭（在设置页里随时可开），
  * 因为它们要么是低频运维入口、要么是重型安全组件，不该占默认面板的位置。
+ *
+ * v47 新增内置 Tab「角色(scene)」「脚本(scripts)」：不 bump 版本号——
+ * normalizeSettings 会把数组里缺席的新内置 Tab 追加到末尾且**默认关闭**
+ * （新装用户按 DEFAULT_ENABLED_TABS 同样关闭），既有用户的标签顺序与开关
+ * 不会被这次升级重置；要用的用户在「设置 → 标签页」打开即可。
  */
 const TABS_SCHEMA_VER = 3;
 

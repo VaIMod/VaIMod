@@ -505,6 +505,25 @@ function installNavigationKillSwitch(): void {
 const OVERLAY_CLASS = 'csense-window';
 const OVERLAY_SELECTOR = '.csense-window';
 const MUT_TYPE_ATTRS = 'attributes';
+// 白璧（White walls）封屏（参考 zBridgeOfCracks v0.2.2「解决白璧」）：
+// GCCW/Gandi 系反作弊侧注入的全屏固定遮罩 —— 结构固定为
+// `div[style*="position: fixed"][style*="z-index: 99999"]` 且 textContent === 'White walls'。
+// 窄口径三条件同时命中才删（position:fixed + z-index:99999 + 全文就是 'White walls'），
+// 正常页面/弹窗文本不会恰好满足；与 csense 遮罩共用同一套观察器与兜底清扫。
+const WHITE_WALLS_TEXT = 'White walls';
+const WHITE_WALLS_SELECTOR = 'div[style*="position: fixed"][style*="z-index: 99999"]';
+
+function isWhiteWallsNode(node: HTMLElement): boolean {
+  try {
+    return (
+      node.style.position === 'fixed' &&
+      node.style.zIndex === '99999' &&
+      (node.textContent || '').trim() === WHITE_WALLS_TEXT
+    );
+  } catch {
+    return false;
+  }
+}
 
 function installOverlayStripper(): void {
   if (overlayOff || typeof MutationObserver === 'undefined') return;
@@ -529,6 +548,18 @@ function installOverlayStripper(): void {
         for (let i = 0; i < overlays.length; i++) {
           overlays[i].remove();
           noteHit('overlay');
+        }
+      } catch {
+        /* ignore */
+      }
+      // 兜底清扫：先插入后赋样式 / 观察器就绪前已在页面的 White walls
+      try {
+        const walls = document.querySelectorAll<HTMLElement>(WHITE_WALLS_SELECTOR);
+        for (let i = 0; i < walls.length; i++) {
+          if (isWhiteWallsNode(walls[i])) {
+            walls[i].remove();
+            noteHit('overlay');
+          }
         }
       } catch {
         /* ignore */
@@ -559,6 +590,12 @@ function installOverlayStripper(): void {
             noteHit('overlay');
             continue;
           }
+          // 白璧封屏：插入即删（只读两个 style 字段 + 短文本，O(1)）
+          if (isWhiteWallsNode(node)) {
+            node.remove();
+            noteHit('overlay');
+            continue;
+          }
           // YinSecurity blockScript 红幕反制：其物理拆除后插入全屏红色遮罩
           // （cssText 含 rgba(229, 57, 53, 0.95) + 文案「检测到违规外挂」）。
           // 纪律：只读新增节点本身的 cssText（小字符串，O(1)），cssText 命中后才
@@ -576,6 +613,8 @@ function installOverlayStripper(): void {
           // 只有带子节点的容器才需要子树查询：叶子节点（编辑器挂载的绝大多数）
           // 直接跳过，省掉每节点一次 querySelector（O(n) 子树遍历）。
           if (node.firstChild && node.querySelector(OVERLAY_SELECTOR)) scheduleSweep();
+          // 「先插入、后赋 style」形态的白璧封屏：延迟到去抖清扫时按三条件复核
+          else if (node.tagName === 'DIV' && node.style.position === 'fixed') scheduleSweep();
         } catch {
           /* ignore */
         }

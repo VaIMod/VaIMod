@@ -33,6 +33,24 @@ import {
   takeEarlyEntries,
 } from './capture-early';
 import type { SecureVariableSnapshot } from './secure-vm';
+import {
+  clearClones as clearClonesImpl,
+  insertSprite as insertSpriteImpl,
+  listSceneTargets,
+  listTargetScripts,
+  listTargetVariables,
+  removeClone as removeCloneImpl,
+  repairTargetBlocks as repairTargetBlocksImpl,
+  runTargetScript as runTargetScriptImpl,
+  updateSceneTarget as updateSceneTargetImpl,
+  type SceneActionOk,
+  type SceneInsertResult,
+  type SceneTargetInfo,
+  type SceneTargetPatch,
+  type SceneVariableInfo,
+  type SceneVmLike,
+  type TargetScriptsInfo,
+} from './scene-audit';
 
 /**
  * 已装代理的 VM 构造器登记表（避免重复包装 / 重复替换命名空间属性）。
@@ -1683,6 +1701,108 @@ export class ScratchVM {
   listSprites(): Array<{ id: string; name: string; costumeCount: number; soundCount: number }> {
     const vm = this.channel.getVm();
     return vm ? listSpritesImpl(vm as Parameters<typeof listSpritesImpl>[0]) : [];
+  }
+
+  // ==================== 场景 / 脚本检查（v47 升级） ====================
+  //
+  // 对应 zBridgeOfCracks v0.2.2 的高级能力，按 VaIMod 红线改造：
+  //  · 场景清单 / 角色属性修改 / 克隆体删除 / .sprite3 插入 / 目标私有变量查看；
+  //  · 顶层脚本树审计（ScratchBlocks 本地化标签）+ 单条脚本触发运行；
+  //  · 修复被追加 `__disabled` 的积木（与 ext-antitamper 同口径，只还原能对上
+  //    `_primitives` 真键的 opcode）。
+  // 参考脚本的「禁用积木」与「排行榜提交」不移植：前者是 ext-antitamper 要还原的
+  // 篡改指纹，后者属数据造假（AGENTS.md 硬性红线第 8 条）。
+  // 读类走 ztna 'read'，写/触发类走 ztna 'write'；所有底层实现均 try/catch 兜底。
+
+  /** 场景清单：舞台 / 角色 / 克隆体（只读） */
+  getSceneTargets(): SceneTargetInfo[] {
+    if (!ztna.verify('read')) return [];
+    const vm = this.channel.getVm();
+    return vm ? listSceneTargets(vm as SceneVmLike) : [];
+  }
+
+  /** 目标私有变量 / 列表（克隆体数据查看，只读） */
+  getTargetVariables(targetId: string): SceneVariableInfo[] {
+    if (!ztna.verify('read')) return [];
+    const vm = this.channel.getVm();
+    return vm ? listTargetVariables(vm as SceneVmLike, targetId) : [];
+  }
+
+  /** 修改角色 / 克隆体属性（坐标、方向、大小、可见、当前造型、角色改名） */
+  updateSceneTarget(targetId: string, patch: SceneTargetPatch): SceneActionOk {
+    if (!ztna.verify('write')) return { ok: false, error: '未授权或连接已失效' };
+    const vm = this.channel.getVm();
+    if (!vm) return { ok: false, error: 'VM 未连接' };
+    const res = updateSceneTargetImpl(vm as SceneVmLike, targetId, patch);
+    if (res.ok) this.scheduleEmit();
+    return res;
+  }
+
+  /** 删除单个克隆体（只允许非原始且非舞台的目标） */
+  removeClone(targetId: string): SceneActionOk {
+    if (!ztna.verify('write')) return { ok: false, error: '未授权或连接已失效' };
+    const vm = this.channel.getVm();
+    if (!vm) return { ok: false, error: 'VM 未连接' };
+    const res = removeCloneImpl(vm as SceneVmLike, targetId);
+    if (res.ok) this.scheduleEmit();
+    return res;
+  }
+
+  /** 清理全部克隆体，返回成功删除数 */
+  clearClones(): number {
+    if (!ztna.verify('write')) return 0;
+    const vm = this.channel.getVm();
+    if (!vm) return 0;
+    const n = clearClonesImpl(vm as SceneVmLike);
+    if (n > 0) this.scheduleEmit();
+    return n;
+  }
+
+  /** 从 .sprite3 / .sprite2 文件字节插入角色（vm.addSprite 不可用时明确报错） */
+  async insertSprite(bytes: ArrayBuffer | Uint8Array, fileName?: string): Promise<SceneInsertResult> {
+    if (!ztna.verify('write')) return { ok: false, error: '未授权或连接已失效' };
+    const vm = this.channel.getVm();
+    if (!vm) return { ok: false, error: 'VM 未连接' };
+    const res = await insertSpriteImpl(vm as SceneVmLike, bytes, fileName);
+    if (res.ok) this.scheduleEmit();
+    return res;
+  }
+
+  /** 指定目标的顶层脚本树（含本地化标签与 `__disabled` 篡改计数） */
+  getTargetScripts(targetId: string, locale?: string): TargetScriptsInfo {
+    const empty: TargetScriptsInfo = {
+      targetId,
+      targetName: '',
+      isStage: false,
+      isClone: false,
+      scriptCount: 0,
+      blockCount: 0,
+      disabledCount: 0,
+      scripts: [],
+      error: 'VM 未连接',
+    };
+    if (!ztna.verify('read')) return { ...empty, error: '未授权或连接已失效' };
+    const vm = this.channel.getVm();
+    if (!vm) return empty;
+    return listTargetScripts(vm as SceneVmLike, targetId, locale);
+  }
+
+  /** 手动触发运行一条顶层脚本（调试能力） */
+  runTargetScript(targetId: string, blockId: string): SceneActionOk {
+    if (!ztna.verify('write')) return { ok: false, error: '未授权或连接已失效' };
+    const vm = this.channel.getVm();
+    if (!vm) return { ok: false, error: 'VM 未连接' };
+    return runTargetScriptImpl(vm as SceneVmLike, targetId, blockId);
+  }
+
+  /** 修复目标（省略=全部目标）被追加 `__disabled` 的积木 opcode，返回还原条数 */
+  repairTargetBlocks(targetId?: string): number {
+    if (!ztna.verify('write')) return 0;
+    const vm = this.channel.getVm();
+    if (!vm) return 0;
+    const n = repairTargetBlocksImpl(vm as SceneVmLike, targetId);
+    if (n > 0) this.scheduleEmit();
+    return n;
   }
 
   // ==================== 作品捕获（loadProject 包装） ====================

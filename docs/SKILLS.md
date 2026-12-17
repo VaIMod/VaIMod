@@ -57,6 +57,7 @@ VAIMOD_DEBUG_BUILD=1 npx vite build --outDir dist-debug
 | `probe:hardlock:ab` | — | A/B 对照："反制成立"（关我方→敌探针命中；开我方→恒 false） |
 | `probe:sideeffect` | 9 | 反制副作用 |
 | `probe:upload` | 16 | 飞书 PostObject 协议 |
+| `probe:scene` | 54 | 场景/脚本检查器：角色属性/克隆体删除/插入角色/脚本树本地化/运行脚本/修复 __disabled |
 | `probe:perf` | — | 巡检单拍耗时（基线 0.0132ms，2s 周期 0.0007%） |
 
 判读纪律：
@@ -68,7 +69,8 @@ VAIMOD_DEBUG_BUILD=1 npx vite build --outDir dist-debug
 ```bash
 npm run check && npx tsc --noEmit && npm run build
 for p in probe-tostring-safety probe-antitamper probe-ext-registry probe-guard-chain \
-         probe-hardlock probe-hardlock-ab probe-hardlock-sideeffect probe-feishu-upload probe-ext-perf; do
+         probe-hardlock probe-hardlock-ab probe-hardlock-sideeffect probe-feishu-upload probe-ext-perf \
+         probe-scene-audit; do
   node "scripts/$p.mjs"
 done
 npm run verify:artifact
