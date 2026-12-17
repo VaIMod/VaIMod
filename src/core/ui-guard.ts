@@ -13,9 +13,11 @@
 import {
   getStealthRoots,
   getProtectedHosts,
+  forEachProtectedHost,
   isProtectedHost,
   isProtected,
   markNative,
+  refreshHostChain,
   trueElementsFromPoint,
 } from '../dom-utils';
 import { trueHidden, trueVisible } from './page-visibility';
@@ -116,6 +118,7 @@ function healHost(host: HTMLElement, last: boolean): void {
     if (parent) {
       try {
         parent.appendChild(host);
+        refreshHostChain(host);
         reportTamper();
       } catch {
         /* ignore */
@@ -130,6 +133,7 @@ function healHost(host: HTMLElement, last: boolean): void {
         notLastStrikes.set(host, 0);
         try {
           parent.appendChild(host);
+          refreshHostChain(host);
         } catch {
           /* ignore */
         }
@@ -245,9 +249,10 @@ type AnyFn = (...args: unknown[]) => unknown;
  * 有最长 1s 的不可见窗口（innerHTML 洗地 / replaceChildren / replaceWith 都是这条路）。
  */
 function reattachDetachedHosts(): void {
-  for (const host of allHosts()) {
-    if (host && !host.isConnected) healHost(host, false);
-  }
+  // v48：零分配遍历（旧实现每次 replaceChildren/innerHTML 都 Array.from 复制宿主表）
+  forEachProtectedHost((host) => {
+    if (!host.isConnected) healHost(host, false);
+  });
 }
 
 function wrapNative<T extends AnyFn>(orig: T, impl: (orig: T) => T): T {

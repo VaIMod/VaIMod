@@ -212,7 +212,32 @@ function installMaskWatcher(): void {
   const start = (): void => {
     purgeMaskStyle();
     try {
-      onDomMutations(() => schedulePurgeMaskStyle());
+      onDomMutations((muts) => {
+      // v48 性能：只对可能来自 _mask 的变更调度（style 属性写 / 隐藏 <style> 插入），
+      // 旧实现对全文档任意 class/style/childList 变更都排一次 50ms 清扫 —— React/
+      // 编辑器 churn 期间每 50ms 触发一次 getElementById 群 + 同名扫描。
+      for (const m of muts) {
+        if (m.type === 'attributes') {
+          const t = m.target as Element | null;
+          if (t && typeof t.id === 'string' && (t.id === MASK_STYLE_ID || MASK_TARGET_IDS.includes(t.id))) {
+            schedulePurgeMaskStyle();
+            return;
+          }
+        } else if (m.type === 'childList') {
+          const added = m.addedNodes;
+          for (let i = 0; i < added.length; i++) {
+            const n = added[i];
+            if (n.nodeType === 1) {
+              const id = (n as Element).id;
+              if (id === MASK_STYLE_ID || MASK_TARGET_IDS.includes(id)) {
+                schedulePurgeMaskStyle();
+                return;
+              }
+            }
+          }
+        }
+      }
+    });
     } catch {
       /* ignore */
     }
@@ -348,7 +373,7 @@ class SigGuard {
     const v = vm as object;
     this.rescan(v);
     trackVm(v); // 常驻扫描池
-    hookExtensionManager(v, () => this.rescan(v)); // extensionManager 注册咽喉
+    hookExtensionManager(v, () => this.rescan(v), 'sig-guard'); // extensionManager 注册咽喉（按 key 幂等）
     this.watchProjectLoaded(v); // 项目加载事件补扫
     guardVariableNames(v);
     // 变量表可能随项目切换重建，做几次延迟补扫（成本极低，幂等）
@@ -370,7 +395,7 @@ class SigGuard {
     if (this.tickInstalled) return;
     this.tickInstalled = true;
     onVmTick((vm) => {
-      hookExtensionManager(vm, () => this.rescan(vm));
+      hookExtensionManager(vm, () => this.rescan(vm), 'sig-guard');
       this.rescanThrottled(vm);
       guardVariableNames(vm);
     });

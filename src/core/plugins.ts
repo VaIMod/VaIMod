@@ -308,6 +308,17 @@ export interface PluginContext {
   ui: PluginUIApi;
   /** 面板提示 */
   toast(text: string, kind?: 'ok' | 'err'): void;
+  /**
+   * 当前已连接的 VM 只读句柄（与桥接层共享同一份引用，不复制、不暴露桥接内部结构）。
+   * 高级插件（如接管 VM 钩子的 Void Apex）应优先经此定位 VM，避免自行全页暴力扫描
+   * （每次遍历 window + DOM + React fiber 会在真实页面上造成明显主线程卡顿）。
+   * 未连接时 get() 返回 null；subscribe 在 VM 就绪/切换时回调（返回取消订阅）。
+   * 拿到的 VM 引用由插件自行负责原生性伪装与钩子还原。
+   */
+  vm: {
+    get(): unknown | null;
+    subscribe(cb: () => void): () => void;
+  };
   /** 作品能力面：sb3/sprite3 导出、角色打包、loadProject 捕获（bridge 背书的窄面） */
   project: PluginProjectApi;
   /**

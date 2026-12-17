@@ -21,6 +21,7 @@
   import { isInternalXhr } from '../core/net-internal';
   import { markNative } from '../dom-utils';
   import type { ScratchVaIMod } from '../core';
+  import type { ScratchVM } from '../core/scratch-vm';
 
   let {
     plugin,
@@ -30,6 +31,7 @@
     onToast,
     onWrite,
     waitVm,
+    bridge,
     headless = false,
   }: {
     plugin: InstalledPlugin;
@@ -45,6 +47,8 @@
      * 未注入时声明了 waitVm 的插件按加载失败处理（宁可不跑，也不带着空数据产生副作用）。
      */
     waitVm?: (timeoutMs: number) => Promise<boolean>;
+    /** 桥接实例：只用于 ctx.vm 只读句柄（插件定位 VM 的廉价通道，替代全页暴力扫描） */
+    bridge?: ScratchVM;
     /**
      * 常驻无界面模式（供 async.lazy === false 的扩展使用）：不渲染宿主节点、
      * 不注入 html/css，root 用游离 div —— code 照常执行（订阅 / 定时器 / 写变量
@@ -281,6 +285,46 @@
       }),
       toast(text, kind = 'ok') {
         onToast?.(text, kind);
+      },
+      vm: {
+        get() {
+          try {
+            return bridge ? bridge.rawVM ?? null : null;
+          } catch {
+            return null;
+          }
+        },
+        subscribe(cb) {
+          if (!alive || !bridge || typeof cb !== 'function') return () => {};
+          let last: unknown = null;
+          try {
+            last = bridge.rawVM ?? null;
+          } catch {
+            last = null;
+          }
+          const unsub = bridge.subscribe((event) => {
+            if (event.type !== 'status') return;
+            let cur: unknown = null;
+            try {
+              cur = bridge.rawVM ?? null;
+            } catch {
+              cur = null;
+            }
+            if (cur && cur !== last) {
+              last = cur;
+              try {
+                cb();
+              } catch {
+                /* 插件回调异常不扩散到桥接 */
+              }
+            }
+          });
+          ctxUnsubs.add(unsub);
+          return () => {
+            ctxUnsubs.delete(unsub);
+            unsub();
+          };
+        },
       },
       id: plugin.def.id,
       extra: plugin.def.extra,

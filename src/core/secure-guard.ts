@@ -1,12 +1,7 @@
 import type { ScratchVariable, ScratchValue } from './types';
 import { onDomMutations } from './dom-watch';
 import { hookExtensionManager, onVmTick, startVmProbe, trackVm } from './ext-watch';
-import {
-  installExtSanitize,
-  lockExtensionPrimitive,
-  neutralizeInstance,
-  sanitizeRuntime,
-} from './ext-sanitize';
+import { installExtSanitize, lockExtensionPrimitive, neutralizeInstance } from './ext-sanitize';
 import { enumerateInstances } from './ext-registry';
 import { installExtAntitamper } from './ext-antitamper';
 import { getStealthRoots, markNative } from '../dom-utils';
@@ -1368,10 +1363,14 @@ export class SecureGuard {
     restoreExportApis(v);
     restoreHiddenElements(true);
     this.hookStartHats(v);
-    hookExtensionManager(v, () => {
-      const f = this.find(v);
-      if (f) this.adopt(f.inst, f.id, v);
-    });
+    hookExtensionManager(
+      v,
+      () => {
+        const f = this.find(v);
+        if (f) this.adopt(f.inst, f.id, v);
+      },
+      'secure-guard',
+    );
     this.watchProjectLoaded(v);
     this.ensureTick();
     const found = this.find(v);
@@ -1413,17 +1412,22 @@ export class SecureGuard {
     this.tickInstalled = true;
     onVmTick((vm) => {
       this.hookStartHats(vm);
-      // 通用扩展反制：全量枚举已加载扩展实例净化 + primitives 层锁（幂等）
-      sanitizeRuntime(vm);
+      // 通用扩展反制 sanitizeRuntime 已由 ext-sanitize 自己的 onVmTick 注册执行
+      //（同一 2s 巡检周期）——旧实现在这里再调一次，导致每拍双倍全量枚举 + 分类，
+      //  v48 去重。
       // 常驻巡检：变量名（防迟到清空）/ 导出包装 / UI 隐藏三项一起复检。
       // 变量名的即时拦截靠 setter 守卫，这里的 2s 巡检只作兜底恢复。
       protectVariableNames(vm);
       restoreExportApis(vm);
       restoreHiddenElements();
-      hookExtensionManager(vm, () => {
-        const f = this.find(vm);
-        if (f) this.adopt(f.inst, f.id, vm);
-      });
+      hookExtensionManager(
+        vm,
+        () => {
+          const f = this.find(vm);
+          if (f) this.adopt(f.inst, f.id, vm);
+        },
+        'secure-guard',
+      );
       const f = this.findThrottled(vm);
       if (f) this.adopt(f.inst, f.id, vm);
     });
@@ -1453,7 +1457,11 @@ export class SecureGuard {
       if (this.startHatsHooked.has(rt)) return;
       this.startHatsHooked.add(rt);
       const orig = rt.startHats.bind(rt);
-      rt.startHats = (op: unknown, ...rest: unknown[]) => {
+      // ★ v48 协作：命名函数 + markNative 伪装（旧实现是裸箭头函数，既没有原生
+      //   toString 伪装，也在 ext-antitamper 的源码判定里被识别为「非 paused 包装」
+      //   而被再包一层）。与平台/第三方插件（如 Void Apex 的 guardStartHats）
+      //   包装链共存时保持 toString 原生、this 语义不变，不破坏对方 expando 标记。
+      const hooked = function (this: unknown, op: unknown, ...rest: unknown[]): unknown {
         if (typeof op === 'string') {
           if (/tamper/i.test(op)) return [];
           // 广播触发式篡改帽：opcode 是 event_whenbroadcastreceived（本身不含 tamper），
@@ -1464,6 +1472,8 @@ export class SecureGuard {
         }
         return orig(op, ...rest);
       };
+      markNative(hooked, 'startHats');
+      rt.startHats = hooked as typeof rt.startHats;
     } catch {
       /* ignore */
     }

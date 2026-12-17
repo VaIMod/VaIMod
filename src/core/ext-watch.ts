@@ -29,8 +29,11 @@ const WeakRefImpl: (new (t: object) => WeakishRef) | undefined = (() => {
 
 const vmRefs: WeakishRef[] = [];
 const vmCallbacks = new Set<(vm: object) => void>();
-// 已挂钩子的原型 → 该原型上的回调集合（多个反制模块共用一份钩子，回调全部保留）
-const hookedProtos = new WeakMap<object, Set<() => void>>();
+// 已挂钩子的原型 → 该原型上的回调表（多个反制模块共用一份钩子，回调全部保留）。
+// ★ v48：以「注册键」索引（key ?? 回调函数本身）——巡检每 2s 重新注册闭包时
+//   必须按固定 key 覆盖旧条目，否则旧实现在 Set 里每拍累加一个新闭包，
+//   每次扩展加载/注入都 O(分钟) 回调，长时间运行后直接卡死标签页。
+const hookedProtos = new WeakMap<object, Map<unknown, () => void>>();
 let vmTicker: ReturnType<typeof setInterval> | null = null;
 let visBound = false;
 
@@ -193,7 +196,7 @@ const EM_HOOK_METHOD_RE = /register|load|install|inject/i;
  * onAfter 在每次调用后触发（同步立即 + Promise 决议后各一次），
  * 调用方在里面重扫真实枚举面并 adopt 新出现的敌意实例。
  */
-export function hookExtensionManager(vm: unknown, onAfter: () => void): void {
+export function hookExtensionManager(vm: unknown, onAfter: () => void, key?: string): void {
   try {
     if (!vm || typeof vm !== 'object') return;
     const em = (vm as { extensionManager?: unknown }).extensionManager;
@@ -202,14 +205,15 @@ export function hookExtensionManager(vm: unknown, onAfter: () => void): void {
     const proto = Object.getPrototypeOf(em);
     const target =
       proto && typeof proto === 'object' ? (proto as Record<string, unknown>) : (em as Record<string, unknown>);
+    const cbKey: unknown = key ?? onAfter;
     if (hookedProtos.has(target)) {
-      // 同一原型已被别的反制模块包过：把回调并入同一个钩子集合。
+      // 同一原型已被别的反制模块包过：把回调并入同一个钩子表（按 key 覆盖，幂等）。
       // 旧实现直接 return 会把后注册一方的回调丢掉（secure-guard 先注册后，
       // sig-guard 的注册咽喉就静默失效了，只剩 2s 巡检兜底）。
-      hookedProtos.get(target)?.add(onAfter);
+      hookedProtos.get(target)?.set(cbKey, onAfter);
       return;
     }
-    const callbacks = new Set<() => void>([onAfter]);
+    const callbacks = new Map<unknown, () => void>([[cbKey, onAfter]]);
     hookedProtos.set(target, callbacks);
     for (const key of Object.getOwnPropertyNames(target)) {
       if (!EM_HOOK_METHOD_RE.test(key)) continue;
@@ -221,7 +225,7 @@ export function hookExtensionManager(vm: unknown, onAfter: () => void): void {
         const r = orig.apply(this, args);
         const fire = (): void => {
           // 快照遍历：回调里可能再注册新回调，避免边遍历边改集合
-          for (const cb of [...callbacks]) {
+          for (const cb of [...callbacks.values()]) {
             try {
               cb();
             } catch {

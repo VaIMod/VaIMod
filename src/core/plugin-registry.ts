@@ -568,7 +568,8 @@ export interface PluginHost {
  *
  * 能力面（有意收窄的**接口**，不是安全沙箱）：
  *   - 插件拿得到 ctx（root / store / settings / variables / ui / toast），
- *   - ctx 里没有 vm / bridge / 变量写回通道，写变量只能走 ctx.write（面板漏斗）。
+ *   - ctx 不暴露 bridge 内部结构 / 变量写回通道，写变量只能走 ctx.write（面板漏斗）；
+ *     仅提供 ctx.vm 只读句柄（get / subscribe）供高级插件廉价定位 VM（v48）。
  *   - 允许直接操作自己 root 内的 DOM（这是插件的主要内容能力），root 在 closed
  *     shadow 内，跨插件/跨站点互相影响不到。
  *
@@ -855,6 +856,8 @@ function runOnePatch(p: InstalledPlugin, host: PatchHost): void {
       return unsub;
     },
     toast: (text, kind) => host.toast(text, kind),
+    // 补丁 headless 场景不向补丁暴露 VM（保持既有契约）；需要接管 VM 的扩展插件走 PluginTab
+    vm: { get: () => null, subscribe: () => () => {} },
     // 作品能力面：bridge 背书的窄面（导出/捕获）；补丁订阅捕获随生命周期统一退订
     project: {
       ...host.project,

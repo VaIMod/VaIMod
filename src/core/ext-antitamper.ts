@@ -51,7 +51,7 @@ import { onVmTick } from './ext-watch';
 import { isProjectLoading } from './load-accel';
 import { enumerateExtensions } from './ext-registry';
 import { lockedExtIdsOf, lockedKeysOf, lockedWrapperOf, releaseExtensionLocks } from './ext-hardlock';
-import { markFakeSource, nativeToStringOf } from '../dom-utils';
+import { markFakeSource, markNative, nativeToStringOf } from '../dom-utils';
 
 // ---------- 方法 10：积木实例 opcode 自愈 ----------
 
@@ -200,8 +200,23 @@ function ensurePausedGuard(runtime: Record<string, unknown>): boolean {
       return orig.apply(this, args);
     };
     try {
-      markFakeSource(guard, nativeToStringOf(orig));
-      Object.defineProperty(guard, 'name', { value: 'startHats', configurable: true });
+      // ★ v48 钩子协作：当前 startHats 若是第三方/平台已伪装的包装（toString 呈原生
+      //   `[native code]`，例如 Void Apex 的 guardStartHats），绝不能用
+      //   markFakeSource(guard, nativeToStringOf(orig)) —— 那会把对方的真实包装源码
+      //   直接挂到 runtime.startHats.toString() 上（既破坏原生性伪装又泄露插件实现）。
+      //   对已伪装的原件保持同样的原生外观；只有原件本身是明文源码时才复制其源码。
+      let disguised = false;
+      try {
+        disguised = String(cur).indexOf('[native code]') !== -1;
+      } catch {
+        disguised = false;
+      }
+      if (disguised) {
+        markNative(guard, 'startHats');
+      } else {
+        markFakeSource(guard, nativeToStringOf(orig));
+        Object.defineProperty(guard, 'name', { value: 'startHats', configurable: true });
+      }
     } catch {
       /* ignore */
     }
@@ -225,10 +240,13 @@ function ensurePausedGuard(runtime: Record<string, unknown>): boolean {
 function shadowInjectBlockly(vm: object): number {
   let n = 0;
   try {
+    // v48：无受控键时零工作（旧实现每拍先读 globalThis.Blockly 并建受控键数组）
+    const keys = lockedKeysOf(vm);
+    if (keys.length === 0) return 0;
     const w = globalThis as unknown as { Blockly?: { Blocks?: Record<string, { func?: unknown }> } };
     const defs = w.Blockly?.Blocks;
     if (!defs || typeof defs !== 'object') return 0;
-    for (const key of lockedKeysOf(vm)) {
+    for (const key of keys) {
       // 只认「完整键」：必须含扩展 id 分隔符，且能对上受控桶
       const def = defs[key];
       if (!def || typeof def !== 'object') continue;
@@ -261,11 +279,14 @@ function releaseDeadExtensions(vm: object): number {
   let released = 0;
   try {
     if (isProjectLoading()) return 0;
+    const lockedIds = lockedExtIdsOf(vm);
+    // v48：没有受控扩展时无需全量 enumerateExtensions（旧实现每 2s 都做一次全量枚举）
+    if (lockedIds.length === 0) return 0;
     const live = new Set<string>();
     for (const e of enumerateExtensions(vm)) {
       if (e.id) live.add(e.id);
     }
-    for (const id of lockedExtIdsOf(vm)) {
+    for (const id of lockedIds) {
       if (live.has(id)) {
         missingTicks.delete(id);
         continue;

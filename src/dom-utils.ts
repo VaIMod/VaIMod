@@ -35,6 +35,28 @@ const protectedHosts = new Set<HTMLElement>();
 // 与 Set 同步的数组快照：供祖先关系判定做零分配下标遍历（热路径每查询一次，
 // Set 的 forEach / 迭代器都会分配闭包或迭代器对象）。
 const protectedHostList: HTMLElement[] = [];
+// ★ v48 热路径索引：宿主祖先集合 & 宿主父节点集合。
+//   旧实现对每次 querySelectorAll / children 访问都遍历全部宿主并沿祖先链上爬
+//   （O(宿主数 × 树深)）；插件/React 大量查询时这是纯重复计算。宿主挂载后
+//   登记一次祖先链，查询降为 O(1) Set 命中。卸载/移动只增不删（最多残留少量
+//   陈旧节点 → 仅多走一次过滤慢路径，结果仍由保护集精确过滤，不影响正确性）。
+const protectedParents = new Set<Node>();
+const protectedAncestors = new Set<Node>();
+
+/** 登记宿主当前祖先链（宿主插入/重挂后调用） */
+export function refreshHostChain(host: HTMLElement): void {
+  try {
+    const p = host.parentNode;
+    if (p) protectedParents.add(p);
+    let n: Node | null = host.parentNode;
+    while (n) {
+      protectedAncestors.add(n);
+      n = n.parentNode;
+    }
+  } catch {
+    /* ignore */
+  }
+}
 
 /**
  * node 是否可能包含受保护宿主（宿主位于其子树内）。
@@ -43,23 +65,12 @@ const protectedHostList: HTMLElement[] = [];
  * 各类列表节点）都不在宿主祖先链上 —— 命中快路径直接返回原生结果，零遍历零拷贝。
  */
 function mayContainProtected(node: Node): boolean {
-  for (let i = 0; i < protectedHostList.length; i++) {
-    let p: Node | null = protectedHostList[i].parentNode;
-    while (p) {
-      if (p === node) return true;
-      p = p.parentNode;
-    }
-  }
-  return false;
+  return protectedAncestors.has(node);
 }
 
 /** node 是否为某个受保护宿主的直接父节点（children/childNodes 过滤的唯一必要条件） */
 function isHostParent(node: Node | null): boolean {
-  if (!node) return false;
-  for (let i = 0; i < protectedHostList.length; i++) {
-    if (protectedHostList[i].parentNode === node) return true;
-  }
-  return false;
+  return !!node && protectedParents.has(node);
 }
 
 // 已创建 Shadow 根登记表：shadow 为 closed 模式，元素上查不到 shadowRoot，
@@ -1090,6 +1101,8 @@ export function uninstallStealth(): void {
 
   protectedHosts.clear();
   protectedHostList.length = 0;
+  protectedParents.clear();
+  protectedAncestors.clear();
 
   rotationHosts.length = 0;
   rotationStarted = false;
@@ -1103,12 +1116,19 @@ export function protectNode(node: HTMLElement): void {
   if (protectedHosts.has(node)) return;
   protectedHosts.add(node);
   protectedHostList.push(node);
+  refreshHostChain(node);
 }
 
 export function unprotectNode(node: HTMLElement): void {
   if (!protectedHosts.delete(node)) return;
   const idx = protectedHostList.indexOf(node);
   if (idx >= 0) protectedHostList.splice(idx, 1);
+}
+
+/** 零分配遍历受保护宿主（热路径用；替代 getProtectedHosts() 的数组拷贝） */
+export function forEachProtectedHost(cb: (host: HTMLElement) => void): void {
+  const list = protectedHostList;
+  for (let i = 0; i < list.length; i++) cb(list[i]);
 }
 
 export interface StealthHost {
@@ -1167,6 +1187,7 @@ export function createStealthHost(styles: string, options: StealthHostOptions = 
       const idx = (Math.random() * (kids.length + 1)) | 0;
       if (idx >= kids.length) parent.appendChild(host);
       else parent.insertBefore(host, kids[idx]);
+      refreshHostChain(host);
       return;
     }
     // 多通道兜底：① 定时重试（400ms，覆盖全部未知时序）

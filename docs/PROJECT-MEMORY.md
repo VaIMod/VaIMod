@@ -215,3 +215,21 @@ ext-antitamper.ts 10 种反制方法落地（方法 5 别名 opcode 共用 bucke
 - VaIMod 不做数据造假类功能；不做"刷量测试"修复/增强。
 - UI 反馈必须修到"具体现象消失"为止；交付看结果不看说辞。
 - 用户偏好「脚本拦截/配置」式解法而非改源码（对宿主站而言）。
+
+---
+
+## 9. v48：VM 钩子协作 + 长时运行性能治理（2026-12-17）
+
+背景：Void Apex 插件（`void-apex.plugin.js`，React 18 + 自挂 VM 钩子）在 VaIMod 面板中运行卡顿 / 长时卡死。根因与修复：
+
+- **扩展管理器钩子回调无界增长（卡死主因）**：`secure-guard` / `sig-guard` 每 2s `onVmTick` 用新箭头函数调 `hookExtensionManager(vm, cb)`，而 `ext-watch` 的回调表是 `Set<() => void>` → 每拍累加一条；每次扩展 register/load/inject 都触发 O(分钟) 次 `find/enumerateInstances`。改法：`ext-watch` 回调表改 `Map<key, cb>`（`key ?? cb`），调用方传固定 key `'secure-guard'` / `'sig-guard'`（幂等覆盖，表长恒为 1 项/模块/vm）。
+- **重复全量净化**：`secure-guard.ensureTick` 里的 `sanitizeRuntime(vm)` 与 `ext-sanitize` 自己的 `onVmTick` 重复 → 每拍双倍 `enumerateExtensions + classifyExtension`；已从 secure-guard 移除（只保留 ext-sanitize 一份）。
+- **防篡改拍空转**：`ext-antitamper.releaseDeadExtensions` 原先每拍先 `enumerateExtensions` 再判受控 id；改为先 `lockedExtIdsOf(vm)` 为空直接 return；`shadowInjectBlockly` 无受控键时直接早退不读 `globalThis.Blockly`。
+- **startHats 钩子协作（防止伪装泄露 / 链断裂）**：`secure-guard.hookStartHats` 改命名函数 + `markNative(...,'startHats')`（旧实现是裸箭头函数无伪装）；`ext-antitamper.ensurePausedGuard` 在原 `startHats` 已呈原生伪装（`toString` 含 `[native code]`，如插件包装）时改用 `markNative(guard)`，不再 `markFakeSource(guard, nativeToStringOf(orig))`（旧逻辑会把插件真实包装源码挂到 `runtime.startHats.toString()` 上，既暴露又破坏原生性）。
+- **DOM 热路径 O(1) 索引**：`dom-utils` 新增受保护宿主祖先集合 `protectedAncestors` 与父节点集合 `protectedParents`（`protectNode` / 宿主插入 / `healHost` 重挂时增量登记），`mayContainProtected` / `isHostParent` 从 O(宿主×树深) 降为 Set 查询；新增 `forEachProtectedHost` 零分配遍历，`ui-guard.reattachDetachedHosts` 不再每次 `Array.from` 拷贝宿主表。
+- **sig-guard DOM 订阅过滤**：旧实现对全文档任意 class/style/childList 变更都排 50ms `purgeMaskStyle`；现仅在 style 写入命中 `ui-base`/三个修改器 id 或新增节点带这些 id 时调度。
+- **插件侧协作（Void Apex 模板 + dist 同步重建）**：
+  - `ctx.vm` 新只读句柄（`get()` 返回 `bridge.rawVM`、`subscribe(cb)` 在 VM 就绪/切换时回调，PluginTab 注入；补丁 ctx 保持 `null`）。插件 `findVm` 优先 `ctx.vm.get()`，宿主存在该句柄时彻底禁用 window/DOM/fiber 暴力扫描（旧实现每 500ms 全量扫 window 属性 + DOM + React fiber 深度 400，未命中持续 120s）；无宿主句柄时也加 8ms/8000 节点扫描预算、字符合并根查询、先直连 `window.vm/_vm/Scratch.vm`。
+  - 心跳 300ms 不再每拍 `emit()`（旧实现使 React 整树以 3.3Hz 重渲染），改为每 20 拍（≈6s）刷一次计数；skin/heartbeat 定时器加 `na.inited` 门控。
+  - `enableAll` 在 VaIMod 宿主下默认不接管 `Error.prepareStackTrace`（`l.spoof=false`，可面板手动开启），对齐 VaIMod v45「保持 V8 原生 Error」纪律。
+- 回归：`check` 0 错 0 警、`tsc --noEmit` 通过、插件 `scripts/test-plugin.mjs` 105/105、VaIMod 全量探针（guard 12 / ext 47 / antitamper 19 / tostring 26 / hardlock 15 / sideeffect 9 / hardlock-ab / scene 54 / upload 16 / verify:artifact 23）全过；联跑诊断（jsdom + 真插件 dist + 新构建）engine 经 `ctx.vm` 立即接管、players=3、`Error.prepareStackTrace` 未被改写（hasSpoof=false）、无报错、事件循环延迟 avg≈17ms。

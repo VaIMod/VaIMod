@@ -2014,7 +2014,7 @@
                 <!-- 键只含插件 id：其它插件的注册表事件（安装/启停）不重建本页；
                      同 id 升级时 registry.get 返回新对象 → plugin prop 替换 → 组件内部 effect 重建 -->
                 {#key activePlugin.def.id}
-                  <PluginTab bind:this={pluginTabRef} plugin={activePlugin} {variables} {projectApi} {waitVm} defer={settings.loadMode !== 'sync'} onToast={showToast} onWrite={writeById} />
+                  <PluginTab bind:this={pluginTabRef} plugin={activePlugin} {variables} {projectApi} {waitVm} {bridge} defer={settings.loadMode !== 'sync'} onToast={showToast} onWrite={writeById} />
                 {/key}
               {:else if !isBuiltinTab(activeTab)}
                 <p class="svp-empty">该插件已卸载或未启用。</p>
@@ -2027,7 +2027,7 @@
       <!-- 常驻扩展（async.lazy === false）：headless 实例不产生任何 DOM，
            放在内容区之外，连接状态变化/标签页切换都不会卸载它们。 -->
       {#each headlessPlugins as hp (hp.def.id)}
-        <PluginTab plugin={hp} {variables} {projectApi} {waitVm} headless onToast={showToast} onWrite={writeById} />
+        <PluginTab plugin={hp} {variables} {projectApi} {waitVm} {bridge} headless onToast={showToast} onWrite={writeById} />
       {/each}
       <button class="svp-resize-handle" onmousedown={startResize} aria-label="拖拽调整面板大小"></button>
       {#if showSettings}
