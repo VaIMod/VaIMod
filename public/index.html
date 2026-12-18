@@ -18,7 +18,7 @@
 <meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="VaIMod — ccw.site 的隐形变量手术台">
 <meta name="twitter:description" content="VaIMod：为 ccw.site 打造的变量手术台。明文读写、云数据直改、还原点、插件体系，八路 VM 钩子评分制自动选优，以及一套 document-start 就位的纵深安全系统。">
-<link rel="stylesheet" href="./assets/site.css">
+<link rel="stylesheet" href="./assets/site.css?v=50">
 <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
 </head>
 <body>
@@ -27,7 +27,7 @@
 
 <header class="top">
   <div class="brand"><a href="./"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="vlg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4493f8"/><stop offset="1" stop-color="#1f6feb"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#vlg1)"/><path d="M9 10.5 L16 22 L23 10.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="23" cy="10.5" r="2" fill="#fff"/></svg>Va<b>I</b>Mod</a></div>
-  <nav>
+  <nav aria-label="主导航">
     <a href="./" class="on">主页</a>
     <a href="./flow.html">运行流程</a>
     <a href="./features.html">特性</a>
@@ -35,7 +35,7 @@
     <a href="./security.html">安全体系</a>
     <a href="./install.html">安装</a>
   </nav>
-  <div>document-start / tampermonkey</div>
+  <div class="right"><span class="pulse" aria-hidden="true"></span>document-start / tampermonkey</div>
 </header>
 
 <!-- ================= HERO ================= -->
@@ -264,7 +264,7 @@
 
         <text class="bd-amber" x="10" y="70">redux store</text>
         <rect class="bd-box" x="180" y="56" width="620" height="18" rx="2"/>
-        <rect fill="rgba(230,162,60,.85)" x="180" y="56" width="360" height="18" rx="2"/>
+        <rect fill="rgba(68,147,248,.9)" x="180" y="56" width="360" height="18" rx="2"/>
         <text class="bd-dim" x="820" y="70" font-size="11">0.58 · 轮询</text>
 
         <text class="bd-ink" x="10" y="106">react fiber</text>
@@ -274,22 +274,22 @@
 
         <text class="bd-dim" x="10" y="142">三全局键</text>
         <rect class="bd-box" x="180" y="128" width="620" height="18" rx="2"/>
-        <rect fill="rgba(230,162,60,.55)" x="180" y="128" width="300" height="18" rx="2"/>
+        <rect fill="rgba(68,147,248,.6)" x="180" y="128" width="300" height="18" rx="2"/>
         <text class="bd-faint" x="820" y="142" font-size="11">0.48 · 轮询</text>
 
         <text class="bd-dim" x="10" y="178">Eureka / iframe / 全局扫描</text>
         <rect class="bd-box" x="180" y="164" width="620" height="18" rx="2"/>
-        <rect fill="rgba(230,162,60,.35)" x="180" y="164" width="220" height="18" rx="2"/>
+        <rect fill="rgba(68,147,248,.38)" x="180" y="164" width="220" height="18" rx="2"/>
         <text class="bd-faint" x="820" y="178" font-size="11">0.35 · 轮询 · 兜底</text>
 
         <text class="bd-ok" x="10" y="214">bind 劫持</text>
         <rect class="bd-box-ok" x="180" y="200" width="620" height="18" rx="2"/>
-        <rect fill="rgba(143,189,151,.6)" x="180" y="200" width="180" height="18" rx="2"/>
+        <rect fill="rgba(63,185,80,.6)" x="180" y="200" width="180" height="18" rx="2"/>
         <text class="bd-ok" x="820" y="214" font-size="11">事件驱动 · 零轮询</text>
 
         <text class="bd-ok" x="10" y="250">setter 赋值陷阱</text>
         <rect class="bd-box-ok" x="180" y="236" width="620" height="18" rx="2"/>
-        <rect fill="rgba(143,189,151,.6)" x="180" y="236" width="180" height="18" rx="2"/>
+        <rect fill="rgba(63,185,80,.6)" x="180" y="236" width="180" height="18" rx="2"/>
         <text class="bd-ok" x="820" y="250" font-size="11">事件驱动 · 零轮询</text>
       </g>
       <g font-size="11">
@@ -363,20 +363,6 @@
 
 </div>
 
-<script>
-document.getElementById('yr').textContent = '© ' + new Date().getFullYear() + ' · MAXKORE@GITHUB';
-(function(){
-  var reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  var els = document.querySelectorAll('.rv');
-  if (reduced || !('IntersectionObserver' in window)) {
-    els.forEach(function(el){ el.classList.add('in'); });
-    return;
-  }
-  var io = new IntersectionObserver(function(es){
-    for(const e of es){ if(e.isIntersecting){ e.target.classList.add('in'); io.unobserve(e.target); } }
-  },{threshold:.12,rootMargin:'0px 0px -6% 0px'});
-  els.forEach(el=>io.observe(el));
-})();
-</script>
+<script src="./assets/site.js?v=50" defer></script>
 </body>
 </html>

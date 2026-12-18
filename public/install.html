@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>安装 — VaIMod</title>
 <meta name="description" content="30 秒安装 VaIMod：Tampermonkey → 一键安装 → 打开 ccw.site。自动更新内置。">
-<!-- VaIMod 官网元信息（v49）：主题色 / 社交卡片 / 规范地址。字体走本地系统栈，零第三方请求 -->
+<!-- VaIMod 官网元信息（v50）：主题色 / 社交卡片 / 规范地址。字体走本地系统栈，零第三方请求 -->
 <meta name="theme-color" content="#0d1117">
 <meta name="color-scheme" content="dark">
 <link rel="canonical" href="https://vaimod.pages.dev/install">
@@ -18,7 +18,7 @@
 <meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="安装 — VaIMod">
 <meta name="twitter:description" content="30 秒安装 VaIMod：Tampermonkey → 一键安装 → 打开 ccw.site。自动更新内置。">
-<link rel="stylesheet" href="./assets/site.css">
+<link rel="stylesheet" href="./assets/site.css?v=50">
 <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
 </head>
 <body>
@@ -27,7 +27,7 @@
 
 <header class="top">
   <div class="brand"><a href="./"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="vlg11" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4493f8"/><stop offset="1" stop-color="#1f6feb"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#vlg11)"/><path d="M9 10.5 L16 22 L23 10.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="23" cy="10.5" r="2" fill="#fff"/></svg>Va<b>I</b>Mod</a></div>
-  <nav>
+  <nav aria-label="主导航">
     <a href="./">主页</a>
     <a href="./flow.html">运行流程</a>
     <a href="./features.html">特性</a>
@@ -35,40 +35,63 @@
     <a href="./security.html">安全体系</a>
     <a href="./install.html" class="on">安装</a>
   </nav>
-  <div>document-start / tampermonkey</div>
+  <div class="right"><span class="pulse" aria-hidden="true"></span>document-start / tampermonkey</div>
 </header>
 
+<!-- ============ HERO + 安装 Dock ============ -->
 <div class="page-hero">
   <div class="kicker rv">PAGE 05 · SETUP</div>
   <h1 class="rv rv-d1">三十秒，<span class="grad">完成隐身。</span></h1>
   <p class="sub rv rv-d2">
     Tampermonkey 里点一下，刷新 ccw.site 即可。之后的<strong>所有防御、更新与配置同步全自动</strong>。
   </p>
-  <div class="codeblock rv rv-d3" style="max-width:640px;margin:34px auto 0">https://vaimod.pages.dev/VaIMod.user.js</div>
-  <div class="cta rv rv-d3">
-    <a class="btn btn-primary" href="./VaIMod.user.js">一键安装 VaIMod <span class="arr">↓</span></a>
-    <a class="btn btn-ghost" href="https://github.com/VaIMod/VaIMod/releases">GitHub Releases <span class="arr">↗</span></a>
+
+  <div class="install-dock rv rv-d3">
+    <div class="dock-top">
+      <span class="dock-label">官方主源 · Cloudflare Pages</span>
+      <span class="dock-ver">当前版本 <b id="ver">v__VAIMOD_VERSION__</b></span>
+    </div>
+    <div class="urlrow">
+      <code id="install-url">https://vaimod.pages.dev/VaIMod.user.js</code>
+      <button class="copybtn" type="button" data-copy="#install-url" aria-label="复制安装地址">复制</button>
+    </div>
+    <div class="dock-actions">
+      <a class="btn btn-primary" href="./VaIMod.user.js">一键安装 VaIMod <span class="arr">↓</span></a>
+      <a class="btn btn-ghost" href="https://github.com/VaIMod/VaIMod/releases">GitHub Releases <span class="arr">↗</span></a>
+    </div>
+    <div class="dock-meta">
+      <span><i class="okdot" aria-hidden="true">●</i> 自动更新内置</span>
+      <span>备用镜像 <b>vaimod.github.io/VaIMod</b></span>
+      <span>注入时机 <b>document-start</b></span>
+      <span>要求 <b>Tampermonkey</b></span>
+    </div>
   </div>
 </div>
 
 <!-- ============ 三步 ============ -->
 <section>
-  <div class="sec-head rv"><span class="no">01</span><h2>三步装好</h2><span class="hint">SETUP</span></div>
-  <div class="cards rv">
-    <div class="card">
-      <span class="cno">STEP 1</span><h3>装 Tampermonkey</h3>
+  <div class="sec-head rv"><span class="no">01</span><h2>三步装好</h2><span class="hint">SETUP · 30 SEC</span></div>
+  <div class="steps rv">
+    <div class="stepcard">
+      <span class="big" aria-hidden="true">1</span>
+      <div class="sn">STEP 01</div>
+      <h3>装 Tampermonkey</h3>
       <p>Chrome / Edge / Firefox 均可，去应用商店搜索 Tampermonkey 安装扩展。</p>
-      <span class="go">浏览器扩展</span>
+      <div class="stab"><span>浏览器扩展</span><b>任意 Chromium / Firefox</b></div>
     </div>
-    <div class="card">
-      <span class="cno">STEP 2</span><h3>点「一键安装」</h3>
-      <p>上方按钮或复制 URL 粘进 Tampermonkey 新建脚本页，确认 @version 后安装。</p>
-      <span class="go">.user.js</span>
+    <div class="stepcard">
+      <span class="big" aria-hidden="true">2</span>
+      <div class="sn">STEP 02</div>
+      <h3>点「一键安装」</h3>
+      <p>点上方按钮，或复制 URL 粘进 Tampermonkey 新建脚本页，确认 @version 后安装。</p>
+      <div class="stab"><span>.user.js</span><b>一键直装</b></div>
     </div>
-    <div class="card">
-      <span class="cno">STEP 3</span><h3>打开 ccw.site</h3>
+    <div class="stepcard">
+      <span class="big" aria-hidden="true">3</span>
+      <div class="sn">STEP 03</div>
+      <h3>打开 ccw.site</h3>
       <p>进入任意作品页，面板自动挂载——变量、云数据、还原点全部就绪。</p>
-      <span class="go">document-start</span>
+      <div class="stab"><span>document-start</span><b>即开即用</b></div>
     </div>
   </div>
 </section>
@@ -76,16 +99,35 @@
 <!-- ============ 两种安装方式 ============ -->
 <section>
   <div class="sec-head rv"><span class="no">02</span><h2>两种安装方式</h2><span class="hint">AUTO UPDATE / MANUAL</span></div>
-  <div class="layers">
-    <div class="layer rv">
-      <h4>Way 01 · Cloudflare Pages 直装（推荐）</h4>
-      <p>官方主源 <b>vaimod.pages.dev</b>（全球 Anycast 加速，国内可达性更好）。安装后随版本<b>自动更新</b>（updateURL 内置）；GitHub Pages 同步构建作为备用镜像。</p>
-      <div class="codeblock" style="margin-top:16px">https://vaimod.pages.dev/VaIMod.user.js</div>
+  <div class="ways rv">
+    <div class="way primary">
+      <div class="way-head">
+        <h4>Cloudflare Pages 直装</h4>
+        <span class="tag hot">推荐 · 自动更新</span>
+      </div>
+      <p>官方主源 <b>vaimod.pages.dev</b>，全球 Anycast 加速，国内可达性更好；安装后随版本<b>自动更新</b>（updateURL 内置），每次构建由 GitHub Actions 自动同步。</p>
+      <div class="urlrow">
+        <code>https://vaimod.pages.dev/VaIMod.user.js</code>
+        <button class="copybtn" type="button" data-copy-text="https://vaimod.pages.dev/VaIMod.user.js" aria-label="复制主源安装地址">复制</button>
+      </div>
+      <div class="way-foot">
+        <span class="spec ok">自动更新</span>
+        <span class="spec">Anycast 全球加速</span>
+        <span class="spec">Actions 自动构建</span>
+      </div>
     </div>
-    <div class="layer rv">
-      <h4>Way 02 · GitHub Releases</h4>
-      <p>每个版本附带构建产物，可<b>回滚、可校验、可审计</b>。</p>
-      <div class="codeblock" style="margin-top:16px">github.com/VaIMod/VaIMod/releases</div>
+    <div class="way">
+      <div class="way-head">
+        <h4>GitHub Releases</h4>
+        <span class="tag">备用 · 可审计</span>
+      </div>
+      <p>每个版本附带构建产物，可<b>回滚、可校验、可审计</b>；适合需要固定版本或自行审计源码的场景。</p>
+      <a class="blocklink" href="https://github.com/VaIMod/VaIMod/releases">github.com/VaIMod/VaIMod/releases <span class="arr">↗</span></a>
+      <div class="way-foot">
+        <span class="spec">版本归档</span>
+        <span class="spec">手工升级</span>
+        <span class="spec">源码可审计</span>
+      </div>
     </div>
   </div>
 </section>
@@ -93,37 +135,49 @@
 <!-- ============ FAQ ============ -->
 <section>
   <div class="sec-head rv"><span class="no">03</span><h2>常见问题</h2><span class="hint">FAQ</span></div>
-  <div class="layers">
-    <div class="layer rv">
-      <h4>会被站点检测到吗？</h4>
-      <p>DOM、函数包装、网络流量三个检测面分别被 closed Shadow DOM、markNative toString 白名单、单次出网编码覆盖。详见<a href="./security.html" style="color:var(--amber)">安全体系</a>。</p>
-    </div>
-    <div class="layer rv">
-      <h4>遇到「CSense 拦截器」检测怎么办？</h4>
-      <p>内置 csense-guard：检测上报本地合成假 200 不出网、跳转三层拦截、div.csense-window 遮罩一插入立即移除——作品照常可玩。开 <b>vaimod_debug=1</b> 后 <b>__vaimod_debug.csense()</b> 可查拦截计数。</p>
-    </div>
-    <div class="layer rv">
-      <h4>为什么装完面板没出现？</h4>
-      <p>脚本在 document-start 注入，面板等待 VM 就绪后挂载。确认 Tampermonkey 已启用、脚本为最新版本（见 index 页版本号），刷新作品页即可。若站点在脚本注入前就完成全部初始化（极少见），属于 userscript 注入时机的物理极限。</p>
-    </div>
-    <div class="layer rv">
-      <h4>如何更新 / 卸载？</h4>
-      <p>更新全自动（updateURL 内置）；卸载在 Tampermonkey 管理面板删除脚本即可，本地数据可在面板「系统」页清除。</p>
-    </div>
-    <div class="layer rv">
-      <h4>开源吗？代码在哪？</h4>
-      <p>完全开源：github.com/VaIMod/VaIMod。每一段防御代码都可审计——防护针对运行时探测与篡改，开源保护的是你的信任。</p>
-    </div>
-    <div class="layer rv">
-      <h4>支持哪些站点？</h4>
-      <p>生产构建仅注入 <b>www.ccw.site</b> 全站。调试构建另含本地探针宿主（127.0.0.1:8765），但不会发布。</p>
-    </div>
+  <div class="faq rv">
+    <details open>
+      <summary>会被站点检测到吗？<span class="ic" aria-hidden="true"></span></summary>
+      <div class="faq-body">
+        <p>DOM、函数包装、网络流量三个检测面分别被 closed Shadow DOM、markNative toString 白名单、单次出网编码覆盖。详见<a href="./security.html">安全体系</a>。</p>
+      </div>
+    </details>
+    <details>
+      <summary>遇到「CSense 拦截器」检测怎么办？<span class="ic" aria-hidden="true"></span></summary>
+      <div class="faq-body">
+        <p>内置 csense-guard：检测上报本地合成假 200 不出网、跳转三层拦截、<code>div.csense-window</code> 遮罩一插入立即移除——作品照常可玩。开 <code>vaimod_debug=1</code> 后 <code>__vaimod_debug.csense()</code> 可查拦截计数。</p>
+      </div>
+    </details>
+    <details>
+      <summary>为什么装完面板没出现？<span class="ic" aria-hidden="true"></span></summary>
+      <div class="faq-body">
+        <p>脚本在 <code>document-start</code> 注入，面板等待 VM 就绪后挂载。确认 Tampermonkey 已启用、脚本为最新版本（见首页版本号），刷新作品页即可。若站点在脚本注入前就完成全部初始化（极少见），属于 userscript 注入时机的物理极限。</p>
+      </div>
+    </details>
+    <details>
+      <summary>如何更新 / 卸载？<span class="ic" aria-hidden="true"></span></summary>
+      <div class="faq-body">
+        <p>更新全自动（updateURL 内置）；卸载在 Tampermonkey 管理面板删除脚本即可，本地数据可在面板「系统」页清除。</p>
+      </div>
+    </details>
+    <details>
+      <summary>开源吗？代码在哪？<span class="ic" aria-hidden="true"></span></summary>
+      <div class="faq-body">
+        <p>完全开源：<a href="https://github.com/VaIMod/VaIMod">github.com/VaIMod/VaIMod</a>。每一段防御代码都可审计——防护针对运行时探测与篡改，开源保护的是你的信任。</p>
+      </div>
+    </details>
+    <details>
+      <summary>支持哪些站点？<span class="ic" aria-hidden="true"></span></summary>
+      <div class="faq-body">
+        <p>生产构建仅注入 <b>www.ccw.site</b> 全站。调试构建另含本地探针宿主（<code>127.0.0.1:8765</code>），但不会发布。</p>
+      </div>
+    </details>
   </div>
 </section>
 
 <!-- ============ 继续阅读 ============ -->
 <section>
-  <div class="sec-head rv"><span class="no">→</span><h2>继续阅读</h2></div>
+  <div class="sec-head rv"><span class="no">→</span><h2>继续阅读</h2><span class="hint">NEXT</span></div>
   <div class="cards rv">
     <a class="card" href="./"><span class="cno">START</span><h3>主页</h3><p>先看看这套系统能做什么。</p><span class="go">→</span></a>
     <a class="card" href="./flow.html"><span class="cno">NEXT</span><h3>运行流程</h3><p>装完之后它是怎么跑起来的。</p><span class="go">→</span></a>
@@ -142,22 +196,12 @@
       <a href="./security.html">安全体系</a>
       <a href="https://github.com/VaIMod/VaIMod">GitHub</a>
     </div>
-    <div>NOT AFFILIATED WITH CCW.SITE · USE RESPONSIBLY</div>
+    <div id="yr"></div>
   </div>
 </footer>
 
 </div>
 
-<script>
-(function(){
-  var reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  var els = document.querySelectorAll('.rv');
-  if (reduced || !('IntersectionObserver' in window)) { els.forEach(function(el){ el.classList.add('in'); }); return; }
-  var io = new IntersectionObserver(function(es){
-    for(const e of es){ if(e.isIntersecting){ e.target.classList.add('in'); io.unobserve(e.target); } }
-  },{threshold:.12,rootMargin:'0px 0px -6% 0px'});
-  els.forEach(el=>io.observe(el));
-})();
-</script>
+<script src="./assets/site.js?v=50" defer></script>
 </body>
 </html>

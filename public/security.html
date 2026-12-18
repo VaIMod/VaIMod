@@ -18,7 +18,7 @@
 <meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="安全体系 — VaIMod">
 <meta name="twitter:description" content="VaIMod 安全体系全解：11 层纵深防御启动链、完整性/反指纹/网络标记/自巡逻四大底座，以及六条设计铁律。">
-<link rel="stylesheet" href="./assets/site.css">
+<link rel="stylesheet" href="./assets/site.css?v=50">
 <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
 </head>
 <body>
@@ -27,7 +27,7 @@
 
 <header class="top">
   <div class="brand"><a href="./"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="vlg9" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4493f8"/><stop offset="1" stop-color="#1f6feb"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#vlg9)"/><path d="M9 10.5 L16 22 L23 10.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="23" cy="10.5" r="2" fill="#fff"/></svg>Va<b>I</b>Mod</a></div>
-  <nav>
+  <nav aria-label="主导航">
     <a href="./">主页</a>
     <a href="./flow.html">运行流程</a>
     <a href="./features.html">特性</a>
@@ -35,7 +35,7 @@
     <a href="./security.html" class="on">安全体系</a>
     <a href="./install.html">安装</a>
   </nav>
-  <div>document-start / tampermonkey</div>
+  <div class="right"><span class="pulse" aria-hidden="true"></span>document-start / tampermonkey</div>
 </header>
 
 <div class="page-hero">
@@ -247,17 +247,6 @@
 
 </div>
 
-<script>
-document.getElementById('yr').textContent = '© ' + new Date().getFullYear() + ' · MAXKORE@GITHUB';
-(function(){
-  var reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  var els = document.querySelectorAll('.rv');
-  if (reduced || !('IntersectionObserver' in window)) { els.forEach(function(el){ el.classList.add('in'); }); return; }
-  var io = new IntersectionObserver(function(es){
-    for(const e of es){ if(e.isIntersecting){ e.target.classList.add('in'); io.unobserve(e.target); } }
-  },{threshold:.12,rootMargin:'0px 0px -6% 0px'});
-  els.forEach(el=>io.observe(el));
-})();
-</script>
+<script src="./assets/site.js?v=50" defer></script>
 </body>
 </html>
