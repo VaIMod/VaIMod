@@ -108,8 +108,12 @@ header.top.scrolled{
   border-bottom-color:var(--hair-strong);
   box-shadow:0 12px 34px -22px rgba(0,0,0,.9);
 }
-header.top .brand{font-family:var(--body);font-weight:800;font-size:16px;color:var(--ink);display:inline-flex;align-items:center;gap:10px;flex-shrink:0}
+header.top .brand{font-family:var(--body);font-weight:800;font-size:16px;letter-spacing:-.01em;color:var(--ink);display:inline-flex;align-items:center;gap:10px;flex-shrink:0}
 header.top .brand b{color:var(--amber);font-weight:800}
+/* 品牌文字必须整体作为一个 inline 容器：直接放在 flex 里的裸文本 + <b> 会被拆成多个
+   flex item，gap 会在 I 两侧各插 10px（v50 导航栏 I 字间距异常的根因）。
+   span.bt 作为唯一文本 item，内部 Va / b / Mod 按正常行内流排布。 */
+.brand .bt{display:inline-block;white-space:nowrap}
 .brand .mark{width:26px;height:26px;flex-shrink:0;display:block;filter:drop-shadow(0 2px 10px rgba(68,147,248,.3))}
 .brand a{display:inline-flex;align-items:center;gap:10px}
 header.top nav{display:flex;gap:4px;flex-wrap:wrap;align-items:center}

@@ -1,4 +1,5 @@
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { execSync } from 'node:child_process';
 import path from 'node:path';
 import { defineConfig } from 'vite';
 import monkey from 'vite-plugin-monkey';
@@ -37,9 +38,28 @@ const updateMeta = {
   updateURL: `${updateBase}VaIMod.user.js`,
 };
 
-// CI 注入版本：tag 构建传 tag 名（如 v0.1.28，这里剥掉 v 前缀），
-// main 构建传 0.1.<run_number>；本地无注入时回退 0.1.0。
-const scriptVersion = (process.env.SCRIPT_VERSION ?? '0.1.0').replace(/^v/, '');
+// CI 注入版本：tag 构建传 tag 名（如 v1.0.0，这里剥掉 v 前缀），
+// main 构建由 scripts/version.mjs 按提交计数自动递增（aaa.bbb.ccc，100 进位）；
+// 本地无注入时同样按提交计数推导，推导失败回退 1.0.0。
+function resolveScriptVersion(): string {
+  const injected = (process.env.SCRIPT_VERSION ?? '').trim();
+  if (injected) return injected.replace(/^v/, '');
+  if (debugBuild) return '1.0.0';
+  try {
+    const count = Number(
+      execSync('git rev-list --count HEAD', { cwd: process.cwd(), encoding: 'utf8' }).trim(),
+    );
+    const out = execSync(`node scripts/version.mjs --from-count ${count}`, {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+    }).trim();
+    if (/^\d+\.\d+\.\d+$/.test(out)) return out;
+  } catch {
+    /* 非 git 环境或脚本缺失：回退基线版本 */
+  }
+  return '1.0.0';
+}
+const scriptVersion = resolveScriptVersion();
 
 // 产物头部逐字固化：无论 vite-plugin-monkey 生成什么元信息顺序，
 // 最终都以这份模板为准（版本号用 SCRIPT_VERSION / 回退 0.1.0）。
@@ -152,9 +172,8 @@ export default defineConfig({
         name: 'VaIMod',
         namespace: 'VaIMod',
         description: 'CCW-VaIMod',
-        // CI 注入 SCRIPT_VERSION=0.1.<run_number>（每次构建 +1）。必须在这里消费它：
-        // Tampermonkey 只在 @version 变大时才自动更新，若写死成常量，
-        // 自动构建出来的新版本永远推不到已安装的用户手上（自动更新形同虚设）。
+        // CI 通过 SCRIPT_VERSION 注入自动版本号（见 scripts/version.mjs，aaa.bbb.ccc 100 进位）。
+        // 必须在这里消费它：Tampermonkey 只在 @version 变大时才自动更新。
         version: scriptVersion,
         author: 'Maxkore@GitHub',
         match,

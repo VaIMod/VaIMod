@@ -1,0 +1,174 @@
+// 插件提交校验、静态安全扫描与公共输出形状。
+import { ApiError, cleanString } from './http.js';
+import { SLUG_RE, VERSION_RE, validateHttpsUrl, validateImageDataUrl, sha256Hex, randomToken } from './security.js';
+
+export const LOGO_MAX_BYTES = 64 * 1024;
+export const COVER_MAX_BYTES = 192 * 1024;
+
+export const CATEGORIES = ['工具', '变量', '视觉', '数据', '网络', '安全', '其他'];
+
+const CRITICAL_PATTERNS = [
+  [/\beval\s*\(/, '使用 eval 动态执行代码'],
+  [/\bnew\s+Function\s*\(/, '使用 new Function 动态执行代码'],
+  [/(^|[^.\w])Function\s*\(/, '使用 Function 构造器动态执行代码'],
+  [/document\s*\.\s*cookie/, '读取或篡改 document.cookie'],
+  [/\bimport\s*\(/, '使用动态 import()'],
+  [/\bWebAssembly\b/, '使用 WebAssembly'],
+  [/\b(?:child_process|require)\s*\(/, '使用 Node 风格 require/child_process'],
+];
+
+const WARN_PATTERNS = [
+  [/\bfetch\s*\(/, '发起 fetch 网络请求'],
+  [/\bXMLHttpRequest\b/, '使用 XMLHttpRequest 网络请求'],
+  [/\bWebSocket\b/, '使用 WebSocket'],
+  [/\bsendBeacon\s*\(/, '使用 sendBeacon 外发数据'],
+  [/\b(?:localStorage|sessionStorage|indexedDB)\b/, '直接访问浏览器存储（建议使用 ctx.store）'],
+  [/\b(?:atob|btoa)\s*\(/, '使用 Base64 编解码（可能用于混淆）'],
+  [/\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b/, '直接写入 HTML（可能引入 XSS）'],
+  [/\bpostMessage\s*\(/, '使用 postMessage 跨窗口通信'],
+  [/https?:\/\//, '包含外部 URL（请人工核对目标域名）'],
+];
+
+/** 静态扫描：CRITICAL 直接拒绝提交，WARN 记录在审核报告里供管理员人工判断 */
+export function scanPluginCode(code) {
+  const critical = [];
+  const warnings = [];
+  for (const [re, msg] of CRITICAL_PATTERNS) {
+    if (re.test(code)) critical.push(msg);
+  }
+  for (const [re, msg] of WARN_PATTERNS) {
+    if (re.test(code)) warnings.push(msg);
+  }
+  return { critical, warnings, scannedAt: Math.floor(Date.now() / 1000) };
+}
+
+export function extractPluginUid(code, fallback) {
+  // 只做保守提取（不执行用户代码）：优先匹配 VaIMod.plugin 内的 id 字段
+  const m = code.match(/\bid\s*:\s*['"]([a-z0-9][a-z0-9_-]{1,47})['"]/);
+  return m ? m[1] : fallback;
+}
+
+export function validatePluginSubmission(body) {
+  const name = cleanString(body.name, 60);
+  if (name.length < 2) throw new ApiError(400, '插件名称至少 2 个字符', 'BAD_NAME');
+  const summary = cleanString(body.summary, 240);
+  if (summary.length < 4) throw new ApiError(400, '插件简介至少 4 个字符', 'BAD_SUMMARY');
+  const description = cleanString(body.description ?? '', 5000);
+  const category = CATEGORIES.includes(body.category) ? body.category : '工具';
+  let tags = [];
+  if (Array.isArray(body.tags)) {
+    tags = body.tags.map((t) => cleanString(String(t), 20)).filter(Boolean);
+  } else if (typeof body.tags === 'string') {
+    tags = body.tags
+      .split(/[,，\s]+/)
+      .map((t) => cleanString(t, 20))
+      .filter(Boolean);
+  }
+  tags = [...new Set(tags)].slice(0, 8);
+
+  const version = cleanString(body.version, 20);
+  if (!VERSION_RE.test(version)) throw new ApiError(400, '版本号格式需为 a.b.c（如 1.0.0）', 'BAD_VERSION');
+  if (version.split('.').some((n) => Number(n) > 100)) {
+    throw new ApiError(400, '插件版本各段不能超过 100', 'BAD_VERSION');
+  }
+
+  const changelog = cleanString(body.changelog ?? '', 1000);
+  const homepage = validateHttpsUrl(body.homepage ?? '', { optional: true });
+  const license = cleanString(body.license ?? '', 40);
+  let icon = cleanString(body.icon ?? '', 8);
+  if (icon && !/^[\p{Emoji}\p{Emoji_Presentation}\p{Extended_Pictographic}\w\u4e00-\u9fa5]{1,4}$/u.test(icon)) {
+    icon = '';
+  }
+  // Logo（插件图标）与封面：均为位图 DataURL，客户端会先压缩到限额内
+  const logo = validateImageDataUrl(typeof body.logo === 'string' ? body.logo : '', {
+    maxBytes: LOGO_MAX_BYTES,
+    label: '插件 Logo',
+  });
+  const cover = validateImageDataUrl(typeof body.cover === 'string' ? body.cover : '', {
+    maxBytes: COVER_MAX_BYTES,
+    label: '插件封面',
+  });
+
+  let slug = cleanString(body.slug ?? '', 40).toLowerCase();
+  if (slug) {
+    if (!SLUG_RE.test(slug)) {
+      throw new ApiError(400, 'slug 需为 3-40 位小写字母、数字或短横线', 'BAD_SLUG');
+    }
+  } else {
+    slug = 'p-' + randomToken(5);
+  }
+
+  const code = typeof body.code === 'string' ? body.code : '';
+  if (code.length < 30) throw new ApiError(400, '插件源码过短', 'BAD_CODE');
+  if (code.length > 300_000) throw new ApiError(413, '插件源码不能超过 300KB', 'CODE_TOO_LARGE');
+  if (code.includes('\u0000')) throw new ApiError(400, '插件源码包含非法空字节', 'BAD_CODE');
+  if (!/VaIMod\s*\.\s*plugin\s*\(/.test(code)) {
+    throw new ApiError(400, '插件源码必须调用 VaIMod.plugin({...}) 声明定义', 'BAD_CODE');
+  }
+  const scan = scanPluginCode(code);
+  if (scan.critical.length > 0) {
+    throw new ApiError(
+      422,
+      `安全校验未通过：${scan.critical.join('；')}`,
+      'SECURITY_SCAN_FAILED',
+    );
+  }
+  return {
+    name,
+    summary,
+    description,
+    category,
+    tags,
+    icon,
+    logo,
+    cover,
+    homepage,
+    license,
+    version,
+    changelog,
+    slug,
+    code,
+    scan,
+  };
+}
+
+export async function preparePluginRow(sub) {
+  const sha = await sha256Hex(sub.code);
+  return { ...sub, sha, size: new TextEncoder().encode(sub.code).length };
+}
+
+export function parseTags(raw) {
+  try {
+    const arr = JSON.parse(raw || '[]');
+    return Array.isArray(arr) ? arr.map(String).slice(0, 8) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function publicPlugin(row, origin, includeDetail = false) {
+  if (!row) return null;
+  const out = {
+    slug: row.slug,
+    pluginId: row.plugin_uid,
+    name: row.name,
+    summary: row.summary,
+    version: row.live_version,
+    author: row.owner_name || row.owner_username || 'unknown',
+    category: row.category,
+    tags: parseTags(row.tags),
+    icon: row.icon || '',
+    logo: row.logo || '',
+    cover: row.cover || '',
+    license: row.license || '',
+    homepage: row.homepage || '',
+    downloads: Number(row.downloads || 0),
+    updatedAt: row.published_at || row.updated_at,
+    installUrl: `${origin}/PM/api/plugins/${encodeURIComponent(row.slug)}/plugin.js`,
+  };
+  if (includeDetail) {
+    out.description = row.description || '';
+    out.versions = row.versions || [];
+  }
+  return out;
+}

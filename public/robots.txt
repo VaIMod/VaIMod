@@ -1,4 +1,6 @@
 User-agent: *
 Allow: /
+Disallow: /PM/AC
+Disallow: /PM/api/
 
 Sitemap: https://vaimod.pages.dev/sitemap.xml

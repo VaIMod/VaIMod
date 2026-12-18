@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>插件集市 — VaIMod</title>
+<meta name="description" content="VaIMod 官方插件集市：搜索、安装、发布 VaIMod 插件，由管理员审核后上线。">
+<meta name="theme-color" content="#0d1117">
+<meta name="color-scheme" content="dark">
+<link rel="icon" type="image/svg+xml" href="/assets/logo.svg">
+<link rel="stylesheet" href="./assets/pm.css">
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
+</head>
+<body>
+<header class="pm-top">
+  <div class="pm-wrap pm-top-in">
+    <div class="pm-brand"><a href="https://vaimod.pages.dev/" aria-label="VaIMod 官网"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="pmlg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4493f8"/><stop offset="1" stop-color="#1f6feb"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#pmlg)"/><path d="M9 10.5 L16 22 L23 10.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="23" cy="10.5" r="2" fill="#fff"/></svg><span class="bt">Va<b>I</b>Mod</span></a><span class="pm-brand-sub">插件集市</span></div>
+    <nav class="pm-nav" aria-label="插件集市导航">
+      <a href="#discover" class="on">发现插件</a>
+      <a href="#dev">开发者中心</a>
+      <a href="/PM/AC">审核台</a>
+      <a href="https://vaimod.pages.dev/install">安装 VaIMod</a>
+    </nav>
+    <div id="authArea" class="pm-autharea">
+      <span class="pm-skel pm-skel-pill" aria-hidden="true"></span>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="pm-hero">
+    <div class="pm-wrap">
+      <div class="pm-kicker"><span class="dot"></span>VAIMOD · PLUGIN MARKETPLACE</div>
+      <h1>插件集市</h1>
+      <p class="pm-sub">发现、安装与发布 VaIMod 插件。全部插件经管理员审核后上线；也可以在 VaIMod 主面板「插件集市」里直接搜索，或复制插件 URL 粘贴安装。</p>
+      <form id="searchForm" class="pm-search" role="search">
+        <input id="searchInput" type="search" placeholder="搜索插件名称、简介、作者或标签…" aria-label="搜索插件" autocomplete="off" spellcheck="false">
+        <button type="submit" class="pm-btn pm-btn-primary">搜索</button>
+      </form>
+      <div id="statsRow" class="pm-stats" aria-live="polite">
+        <span class="pm-skel pm-skel-stat"></span>
+        <span class="pm-skel pm-skel-stat"></span>
+        <span class="pm-skel pm-skel-stat"></span>
+      </div>
+    </div>
+  </section>
+
+  <section id="discover" class="pm-section">
+    <div class="pm-wrap">
+      <div class="pm-toolbar">
+        <div id="catChips" class="pm-chips" aria-label="按分类筛选">
+          <span class="pm-skel pm-skel-chip" aria-hidden="true"></span>
+          <span class="pm-skel pm-skel-chip" aria-hidden="true"></span>
+          <span class="pm-skel pm-skel-chip" aria-hidden="true"></span>
+        </div>
+        <select id="sortSelect" class="pm-select" aria-label="排序方式">
+          <option value="featured">综合排序</option>
+          <option value="downloads">下载最多</option>
+          <option value="updated">最近更新</option>
+        </select>
+      </div>
+      <div id="pluginGrid" class="pm-grid" aria-busy="true">
+        <div class="pm-card pm-skel" aria-hidden="true"><div class="pm-skel-row"><div class="pm-skel pm-skel-icon"></div><div class="pm-skel-col"><div class="pm-skel pm-skel-title"></div><div class="pm-skel pm-skel-meta"></div></div></div><div class="pm-skel pm-skel-line"></div><div class="pm-skel pm-skel-line pm-skel-short"></div><div class="pm-skel pm-skel-btn"></div></div>
+        <div class="pm-card pm-skel" aria-hidden="true"><div class="pm-skel-row"><div class="pm-skel pm-skel-icon"></div><div class="pm-skel-col"><div class="pm-skel pm-skel-title"></div><div class="pm-skel pm-skel-meta"></div></div></div><div class="pm-skel pm-skel-line"></div><div class="pm-skel pm-skel-line pm-skel-short"></div><div class="pm-skel pm-skel-btn"></div></div>
+        <div class="pm-card pm-skel" aria-hidden="true"><div class="pm-skel-row"><div class="pm-skel pm-skel-icon"></div><div class="pm-skel-col"><div class="pm-skel pm-skel-title"></div><div class="pm-skel pm-skel-meta"></div></div></div><div class="pm-skel pm-skel-line"></div><div class="pm-skel pm-skel-line pm-skel-short"></div><div class="pm-skel pm-skel-btn"></div></div>
+        <div class="pm-card pm-skel" aria-hidden="true"><div class="pm-skel-row"><div class="pm-skel pm-skel-icon"></div><div class="pm-skel-col"><div class="pm-skel pm-skel-title"></div><div class="pm-skel pm-skel-meta"></div></div></div><div class="pm-skel pm-skel-line"></div><div class="pm-skel pm-skel-line pm-skel-short"></div><div class="pm-skel pm-skel-btn"></div></div>
+        <div class="pm-card pm-skel" aria-hidden="true"><div class="pm-skel-row"><div class="pm-skel pm-skel-icon"></div><div class="pm-skel-col"><div class="pm-skel pm-skel-title"></div><div class="pm-skel pm-skel-meta"></div></div></div><div class="pm-skel pm-skel-line"></div><div class="pm-skel pm-skel-line pm-skel-short"></div><div class="pm-skel pm-skel-btn"></div></div>
+        <div class="pm-card pm-skel" aria-hidden="true"><div class="pm-skel-row"><div class="pm-skel pm-skel-icon"></div><div class="pm-skel-col"><div class="pm-skel pm-skel-title"></div><div class="pm-skel pm-skel-meta"></div></div></div><div class="pm-skel pm-skel-line"></div><div class="pm-skel pm-skel-line pm-skel-short"></div><div class="pm-skel pm-skel-btn"></div></div>
+      </div>
+      <div id="pager" class="pm-pager"></div>
+    </div>
+  </section>
+
+  <section id="dev" class="pm-section pm-devsection">
+    <div class="pm-wrap">
+      <div class="pm-sec-head">
+        <div>
+          <div class="pm-kicker">DEVELOPERS</div>
+          <h2>开发者中心</h2>
+        </div>
+        <a class="pm-btn pm-btn-ghost pm-btn-sm" href="/PM/AC">管理员审核台 →</a>
+      </div>
+      <div id="devGate" class="pm-panel pm-gate">
+        <div class="pm-skel pm-skel-line" aria-hidden="true"></div>
+        <div class="pm-skel pm-skel-line pm-skel-short" aria-hidden="true"></div>
+      </div>
+      <div id="devContent" hidden>
+        <div class="pm-dev-grid">
+          <div class="pm-panel">
+            <h3>账号资料</h3>
+            <div id="profileBox" class="pm-profile"></div>
+            <form id="passwordForm" class="pm-form pm-form-mini">
+              <h4>修改密码</h4>
+              <label class="pm-field"><span>当前密码</span><input type="password" name="currentPassword" autocomplete="current-password" required></label>
+              <label class="pm-field"><span>新密码（8-128 位，含字母与数字）</span><input type="password" name="newPassword" autocomplete="new-password" required></label>
+              <button type="submit" class="pm-btn pm-btn-sm">更新密码</button>
+            </form>
+          </div>
+          <div class="pm-panel">
+            <div class="pm-panel-head">
+              <h3>我的插件</h3>
+              <button type="button" id="newPluginBtn" class="pm-btn pm-btn-ghost pm-btn-sm">新建投稿</button>
+            </div>
+            <div id="myPlugins" class="pm-myplugins" aria-live="polite"></div>
+          </div>
+        </div>
+
+        <form id="pluginForm" class="pm-panel pm-form" novalidate>
+          <input type="hidden" name="editId" value="">
+          <div class="pm-panel-head">
+            <h3 id="pluginFormTitle">上传新插件</h3>
+            <button type="button" id="cancelEditBtn" class="pm-btn pm-btn-ghost pm-btn-sm" hidden>取消编辑</button>
+          </div>
+          <p class="pm-hint">提交后进入管理员审核队列。源码会经过静态安全扫描（禁止 eval / new Function / document.cookie / 动态 import 等）；上线后将生成可复制到 VaIMod 的插件 URL。</p>
+          <div class="pm-form-grid">
+            <label class="pm-field"><span>插件名称 *</span><input name="name" maxlength="60" required placeholder="例如：变量助手"></label>
+            <label class="pm-field"><span>版本号 *（a.b.c，各段 ≤ 100）</span><input name="version" maxlength="20" required placeholder="1.0.0" pattern="\d+\.\d+\.\d+"></label>
+            <label class="pm-field"><span>Slug（可选，3-40 位小写字母/数字/短横线）</span><input name="slug" maxlength="40" placeholder="留空自动生成" pattern="[a-z0-9][a-z0-9-]{2,39}"></label>
+            <label class="pm-field"><span>分类</span><select name="category" id="categorySelect"><option value="工具">工具</option></select></label>
+            <label class="pm-field"><span>标签（逗号或空格分隔，最多 8 个）</span><input name="tags" maxlength="160" placeholder="变量, 批量"></label>
+            <label class="pm-field"><span>Emoji 图标（未上传 Logo 时的兜底显示）</span><input name="icon" maxlength="8" placeholder="🧩"></label>
+            <label class="pm-field"><span>主页 / 仓库（https，可选）</span><input name="homepage" type="url" maxlength="300" placeholder="https://github.com/..."></label>
+            <label class="pm-field"><span>开源协议（可选）</span><input name="license" maxlength="40" placeholder="MIT"></label>
+          </div>
+          <div class="pm-upload-row">
+            <div class="pm-upload-box">
+              <div class="pm-upload-preview pm-upload-logo" id="logoPreview" aria-live="polite"><span class="pm-hint">未上传</span></div>
+              <div class="pm-upload-info">
+                <strong>插件 Logo（图标）</strong>
+                <small class="pm-hint">PNG / JPEG / WebP / GIF，自动居中压缩为 256×256 并限制在 64KB 内，以 DataURL 保存。</small>
+                <div class="pm-upload-actions">
+                  <input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp,image/gif">
+                  <button type="button" class="pm-btn pm-btn-sm pm-btn-ghost" id="logoClear" hidden>移除</button>
+                </div>
+              </div>
+              <input type="hidden" name="logo" value="">
+            </div>
+            <div class="pm-upload-box">
+              <div class="pm-upload-preview pm-upload-cover" id="coverPreview" aria-live="polite"><span class="pm-hint">未上传</span></div>
+              <div class="pm-upload-info">
+                <strong>插件封面</strong>
+                <small class="pm-hint">建议 3:1 横图（1200×400），自动裁剪压缩并限制在 192KB 内，展示在集市卡片与详情页顶部。</small>
+                <div class="pm-upload-actions">
+                  <input type="file" id="coverFile" accept="image/png,image/jpeg,image/webp,image/gif">
+                  <button type="button" class="pm-btn pm-btn-sm pm-btn-ghost" id="coverClear" hidden>移除</button>
+                </div>
+              </div>
+              <input type="hidden" name="cover" value="">
+            </div>
+          </div>
+          <label class="pm-field"><span>一句话简介 *</span><input name="summary" maxlength="240" required placeholder="插件做什么，30-80 字最佳"></label>
+          <label class="pm-field"><span>详细介绍（可选）</span><textarea name="description" rows="4" maxlength="5000" placeholder="功能说明、使用方式、注意事项…"></textarea></label>
+          <label class="pm-field"><span>更新日志（可选）</span><input name="changelog" maxlength="1000" placeholder="本次更新内容"></label>
+          <label class="pm-field">
+            <span>插件源码 *（VaIMod.plugin({...}) 格式，≤ 300KB；可从本地 .js 文件载入）</span>
+            <input type="file" id="codeFile" accept=".js,text/javascript,application/javascript">
+            <textarea name="code" id="codeInput" rows="12" required spellcheck="false" placeholder="VaIMod.plugin({ id: 'my-plugin', name: '我的插件', ... });"></textarea>
+            <small id="codeMeta" class="pm-hint">尚未填写源码</small>
+          </label>
+          <div class="pm-form-actions">
+            <button type="submit" class="pm-btn pm-btn-primary" id="submitPluginBtn">提交审核</button>
+            <span id="pluginFormMsg" class="pm-form-msg" role="status"></span>
+          </div>
+        </form>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="pm-foot">
+  <div class="pm-wrap pm-foot-in">
+    <span>© <span id="yr"></span> VaIMod · 插件集市</span>
+    <a href="https://vaimod.pages.dev/">返回官网</a>
+  </div>
+</footer>
+
+<dialog id="authDialog" class="pm-dialog" aria-labelledby="authTitle">
+  <div class="pm-dialog-card">
+    <button type="button" class="pm-close" id="authClose" aria-label="关闭">×</button>
+    <div class="pm-auth-tabs" role="tablist">
+      <button type="button" class="pm-auth-tab on" data-auth-tab="login" role="tab">登录</button>
+      <button type="button" class="pm-auth-tab" data-auth-tab="register" role="tab">注册</button>
+    </div>
+    <h2 id="authTitle" class="pm-dialog-title">登录插件集市</h2>
+    <p id="authSub" class="pm-hint">登录后可上传插件、管理账号；管理员可进入审核台。</p>
+    <form id="loginForm" class="pm-form" autocomplete="on">
+      <label class="pm-field"><span>用户名或邮箱</span><input name="username" autocomplete="username" required maxlength="190"></label>
+      <label class="pm-field"><span>密码</span><input name="password" type="password" autocomplete="current-password" required maxlength="128"></label>
+      <div id="turnstileBox" class="pm-turnstile"></div>
+      <button type="submit" class="pm-btn pm-btn-primary" id="loginBtn">登录</button>
+    </form>
+    <form id="registerForm" class="pm-form" autocomplete="on" hidden>
+      <label class="pm-field"><span>用户名 *（3-20 位字母、数字、下划线）</span><input name="username" autocomplete="username" required maxlength="20" pattern="[A-Za-z0-9_]{3,20}"></label>
+      <label class="pm-field"><span>邮箱 *</span><input name="email" type="email" autocomplete="email" required maxlength="190"></label>
+      <label class="pm-field"><span>昵称 *（1-24 字符）</span><input name="displayName" required maxlength="24"></label>
+      <label class="pm-field"><span>密码 *（8-128 位，含字母和数字）</span><input name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="128"></label>
+      <label class="pm-field"><span>确认密码 *</span><input name="confirm" type="password" autocomplete="new-password" required maxlength="128"></label>
+      <button type="submit" class="pm-btn pm-btn-primary" id="registerBtn">注册并登录</button>
+      <p class="pm-hint">首个注册的账号将自动成为系统唯一核心管理员「安全策略管理员」。</p>
+    </form>
+    <p id="authError" class="pm-error" role="alert" hidden></p>
+  </div>
+</dialog>
+
+<dialog id="pluginDialog" class="pm-dialog pm-dialog-wide">
+  <div class="pm-dialog-card">
+    <button type="button" class="pm-close" id="pluginClose" aria-label="关闭">×</button>
+    <div id="pluginDetail"></div>
+  </div>
+</dialog>
+
+<script type="module" src="./assets/market.js"></script>
+</body>
+</html>

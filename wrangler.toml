@@ -1,0 +1,17 @@
+# Cloudflare Pages 配置：静态站点（dist）+ Pages Functions（functions/）+ D1/KV 绑定
+# 部署命令：wrangler pages deploy dist --project-name=vaimod --branch=main
+name = "vaimod"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "vaimod-pm"
+database_id = "082ca433-4525-48cf-ad29-65af21b1f5fd"
+
+[[kv_namespaces]]
+binding = "KV"
+id = "7cc3e35c5e0d4ae495ff143bc5043cde"
+
+[vars]
+TURNSTILE_SITE_KEY = "0x4AAAAAAG14P2u_lI1qZs7j"

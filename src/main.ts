@@ -127,9 +127,6 @@ function installDebug(bridge: ScratchVM): void {
       unlock: (id: string) => bridge.unlockVariable(id),
       // 调试专用：变量表（含 isLocked）——验证锁定状态与 emit 判重同步
       vars: () => bridge.getVariables(),
-      // 调试专用：场景/脚本检查器只读面（v47 冒烟与排查用）
-      scene: () => bridge.getSceneTargets(),
-      scripts: (id: string, locale?: string) => bridge.getTargetScripts(id, locale),
       /**
        * 诊断：给变量读链路分段计时（毫秒）。
        * 刻意不返回变量数据本身 —— 让它经 CDP 序列化回来会把测量对象本身的开销

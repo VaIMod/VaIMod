@@ -11,14 +11,13 @@ export type LoadMode = 'async' | 'sync';
  * （`docs/plugin-net-firewall.js`）：不导入就完全没有这个功能，
  * 导入后自带一个标签页。
  */
-export type BuiltinTabId = 'vars' | 'ccw' | 'scene' | 'scripts' | 'feishu';
+export type BuiltinTabId = 'vars' | 'ccw' | 'market' | 'feishu';
 export type TabId = BuiltinTabId | `plug:${string}`;
 
 export const TAB_LABELS: Record<BuiltinTabId, string> = {
   vars: '变量',
   ccw: '云数据',
-  scene: '角色',
-  scripts: '脚本',
+  market: '插件集市',
   feishu: '飞书',
 };
 
@@ -28,7 +27,7 @@ export interface TabPref {
   enabled: boolean;
 }
 
-export const ALL_TAB_IDS: BuiltinTabId[] = ['vars', 'ccw', 'scene', 'scripts', 'feishu'];
+export const ALL_TAB_IDS: BuiltinTabId[] = ['vars', 'ccw', 'market', 'feishu'];
 
 /** 判断是否内置 Tab */
 export function isBuiltinTab(id: string): id is BuiltinTabId {
@@ -95,15 +94,15 @@ const KEY = 'vaimod_settings_v1';
  * 系统、防火墙、工具、飞书都改为默认关闭（在设置页里随时可开），
  * 因为它们要么是低频运维入口、要么是重型安全组件，不该占默认面板的位置。
  *
- * v47 新增内置 Tab「角色(scene)」「脚本(scripts)」：不 bump 版本号——
- * normalizeSettings 会把数组里缺席的新内置 Tab 追加到末尾且**默认关闭**
- * （新装用户按 DEFAULT_ENABLED_TABS 同样关闭），既有用户的标签顺序与开关
- * 不会被这次升级重置；要用的用户在「设置 → 标签页」打开即可。
+ * 1.0.0 起：内置 Tab 固定为「变量 / 云数据 / 插件集市 / 飞书」；
+ * 原 v47 内置的「角色(scene)」「脚本(scripts)」已从本体彻底移除（不再内置），
+ * 旧设置里的这两个条目会被 isTabId 过滤掉；「插件集市(market)」新增且默认启用。
+ * 其余内置 Tab（飞书）默认关闭，可在设置页手动开启。
  */
 const TABS_SCHEMA_VER = 3;
 
-/** 默认显示的内置标签页：只有变量与云数据（其余内置 Tab 默认关闭，可在设置页手动开启） */
-const DEFAULT_ENABLED_TABS: ReadonlySet<BuiltinTabId> = new Set(['vars', 'ccw']);
+/** 默认显示的内置标签页：变量 / 云数据 / 插件集市（飞书默认关闭） */
+const DEFAULT_ENABLED_TABS: ReadonlySet<BuiltinTabId> = new Set(['vars', 'ccw', 'market']);
 
 export function defaultTabs(): TabPref[] {
   return ALL_TAB_IDS.map((id) => ({ id, enabled: DEFAULT_ENABLED_TABS.has(id) }));
@@ -137,11 +136,11 @@ function isTabId(x: unknown): x is TabId {
  * （用户拖拽出来的顺序是他花力气调过的，不该被迁移抹掉）。
  * 因为有 `tabsVer` 门控，只跑一次 —— 迁移后用户再手动开回来的选择不会被反复覆盖。
  */
-function migrateTabs(tabs: TabPref[], ver: unknown): TabPref[] {
-  if (typeof ver === 'number' && ver >= TABS_SCHEMA_VER) return tabs;
-  return tabs.map((t) =>
-    isBuiltinTab(t.id) ? { ...t, enabled: DEFAULT_ENABLED_TABS.has(t.id) } : t,
-  );
+function migrateTabs(tabs: TabPref[], _ver: unknown): TabPref[] {
+  // 历史版本（v1/v2）里的 scene/scripts 已被 isTabId 过滤；新内置 tab（market）
+  // 由 normalizeSettings 的「补齐缺席内置 Tab」分支以默认值追加。
+  // 这里不再重置其它内置 Tab 的开关，保留用户此前手动开启的飞书等偏好。
+  return tabs;
 }
 
 /**
@@ -170,7 +169,7 @@ export function normalizeSettings(
   // 为什么要默认关闭：内置 Tab 里混着低频运维入口（系统）与重型安全组件（防火墙），
   // 自动冒出来会挤掉用户真正要用的面板，也让「默认面板」随版本悄悄变形。
   for (const b of ALL_TAB_IDS) {
-    if (!tabs.some((t) => t.id === b)) tabs.push({ id: b, enabled: false });
+    if (!tabs.some((t) => t.id === b)) tabs.push({ id: b, enabled: DEFAULT_ENABLED_TABS.has(b) });
   }
   if (knownPluginTabs) {
     const known = new Set(knownPluginTabs);
@@ -186,7 +185,7 @@ export function normalizeSettings(
     }
     // 内置 Tab 若被剔除（理论上不会）则补回，保证面板恒有内容
     for (const b of ALL_TAB_IDS) {
-      if (!kept.some((t) => t.id === b)) kept.push({ id: b, enabled: false });
+      if (!kept.some((t) => t.id === b)) kept.push({ id: b, enabled: DEFAULT_ENABLED_TABS.has(b) });
     }
     tabs = kept;
   }

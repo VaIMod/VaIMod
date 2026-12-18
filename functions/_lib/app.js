@@ -1,0 +1,147 @@
+// Pages Functions API 路由分发（/PM/api/*）
+import { ApiError, fail, json, SECURITY_HEADERS } from './http.js';
+import * as authRoutes from './routes/auth.js';
+import * as pluginRoutes from './routes/plugins.js';
+import * as adminRoutes from './routes/admin.js';
+
+function withHeaders(res) {
+  if (!(res instanceof Response)) return res;
+  const h = res.headers;
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
+    if (!h.has(k)) h.set(k, v);
+  }
+  if (!h.has('X-PM-Api')) h.set('X-PM-Api', '1');
+  return res;
+}
+
+function methodNotAllowed() {
+  return json({ ok: false, error: '方法不允许', code: 'METHOD_NOT_ALLOWED' }, 405, {
+    Allow: 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+  });
+}
+
+export async function handleApi(ctx) {
+  const { request, env } = ctx;
+  const url = new URL(request.url);
+  const method = request.method.toUpperCase();
+
+  if (method === 'OPTIONS') {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type',
+        'Access-Control-Max-Age': '600',
+        ...SECURITY_HEADERS,
+      },
+    });
+  }
+
+  try {
+    const tail = url.pathname.replace(/^\/PM\/api\/?/i, '');
+    const seg = tail
+      .split('/')
+      .filter(Boolean)
+      .map((s) => {
+        try {
+          return decodeURIComponent(s);
+        } catch {
+          throw new ApiError(400, '路径编码非法', 'BAD_PATH');
+        }
+      });
+    ctx.url = url;
+    let res;
+
+    if (seg.length === 0) {
+      res = json({ ok: true, service: 'vaimod-pm', version: '1.0.0' });
+    } else if (seg[0] === 'meta' && seg.length === 1) {
+      if (method !== 'GET') return methodNotAllowed();
+      res = await pluginRoutes.meta(ctx);
+    } else if (seg[0] === 'auth') {
+      if (seg[1] === 'register' && seg.length === 2) {
+        if (method !== 'POST') return methodNotAllowed();
+        res = await authRoutes.register(ctx);
+      } else if (seg[1] === 'login' && seg.length === 2) {
+        if (method !== 'POST') return methodNotAllowed();
+        res = await authRoutes.login(ctx);
+      } else if (seg[1] === 'logout' && seg.length === 2) {
+        if (method !== 'POST') return methodNotAllowed();
+        res = await authRoutes.logout(ctx);
+      } else if (seg[1] === 'me' && seg.length === 2) {
+        if (method !== 'GET') return methodNotAllowed();
+        res = await authRoutes.me(ctx);
+      } else if (seg[1] === 'profile' && seg.length === 2) {
+        if (method !== 'PATCH') return methodNotAllowed();
+        res = await authRoutes.updateProfile(ctx);
+      } else if (seg[1] === 'password' && seg.length === 2) {
+        if (method !== 'POST') return methodNotAllowed();
+        res = await authRoutes.changePassword(ctx);
+      } else {
+        res = fail(404, '接口不存在', 'NOT_FOUND');
+      }
+    } else if (seg[0] === 'plugins') {
+      if (seg.length === 1) {
+        if (method !== 'GET') return methodNotAllowed();
+        res = await pluginRoutes.listPlugins(ctx);
+      } else if (seg.length === 2) {
+        if (method !== 'GET') return methodNotAllowed();
+        res = await pluginRoutes.pluginDetail(ctx, seg[1]);
+      } else if (seg.length === 3 && (seg[2] === 'plugin.js' || seg[2] === 'download')) {
+        if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed();
+        res = await pluginRoutes.pluginDownload(ctx, seg[1], ctx.waitUntil ? ctx.waitUntil.bind(ctx) : null);
+      } else {
+        res = fail(404, '接口不存在', 'NOT_FOUND');
+      }
+    } else if (seg[0] === 'dev' && seg[1] === 'plugins') {
+      if (seg.length === 2) {
+        if (method === 'GET') res = await pluginRoutes.devList(ctx);
+        else if (method === 'POST') res = await pluginRoutes.devCreate(ctx);
+        else return methodNotAllowed();
+      } else if (seg.length === 3) {
+        if (method === 'PUT') res = await pluginRoutes.devUpdate(ctx, seg[2]);
+        else if (method === 'DELETE') res = await pluginRoutes.devDelete(ctx, seg[2]);
+        else return methodNotAllowed();
+      } else {
+        res = fail(404, '接口不存在', 'NOT_FOUND');
+      }
+    } else if (seg[0] === 'admin') {
+      if (seg[1] === 'overview' && seg.length === 2) {
+        if (method !== 'GET') return methodNotAllowed();
+        res = await adminRoutes.overview(ctx);
+      } else if (seg[1] === 'plugins' && seg.length === 2) {
+        if (method !== 'GET') return methodNotAllowed();
+        res = await adminRoutes.listPlugins(ctx);
+      } else if (seg[1] === 'plugins' && seg.length === 3) {
+        if (method !== 'GET') return methodNotAllowed();
+        res = await adminRoutes.getPlugin(ctx, seg[2]);
+      } else if (seg[1] === 'plugins' && seg.length === 4 && seg[3] === 'review') {
+        if (method !== 'POST') return methodNotAllowed();
+        res = await adminRoutes.reviewPlugin(ctx, seg[2]);
+      } else if (seg[1] === 'users' && seg.length === 2) {
+        if (method !== 'GET') return methodNotAllowed();
+        res = await adminRoutes.listUsers(ctx);
+      } else if (seg[1] === 'users' && seg.length === 4 && seg[3] === 'role') {
+        if (method !== 'POST') return methodNotAllowed();
+        res = await adminRoutes.setUserRole(ctx, seg[2]);
+      } else if (seg[1] === 'users' && seg.length === 4 && seg[3] === 'ban') {
+        if (method !== 'POST') return methodNotAllowed();
+        res = await adminRoutes.banUser(ctx, seg[2]);
+      } else if (seg[1] === 'audit' && seg.length === 2) {
+        if (method !== 'GET') return methodNotAllowed();
+        res = await adminRoutes.listAudit(ctx);
+      } else {
+        res = fail(404, '接口不存在', 'NOT_FOUND');
+      }
+    } else {
+      res = fail(404, '接口不存在', 'NOT_FOUND');
+    }
+    return withHeaders(res);
+  } catch (err) {
+    if (err instanceof ApiError) {
+      return withHeaders(fail(err.status, err.message, err.code));
+    }
+    console.error('[vaimod-pm] unhandled', err);
+    return withHeaders(fail(500, '服务器内部错误，请稍后再试', 'INTERNAL'));
+  }
+}

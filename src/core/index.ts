@@ -1,15 +1,4 @@
 export { ScratchVM } from './scratch-vm';
-export type {
-  SceneActionOk,
-  SceneInsertResult,
-  SceneTargetInfo,
-  SceneTargetPatch,
-  SceneVariableInfo,
-  ScriptBlockLine,
-  ScriptInfo,
-  ScriptLocaleOption,
-  TargetScriptsInfo,
-} from './scene-audit';
 export { Database } from './database';
 export { CcwDataStore, ccwDataStore } from './ccwdata';
 export type { CloudType } from './ccwdata';

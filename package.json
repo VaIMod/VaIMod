@@ -19,7 +19,6 @@
     "probe:sideeffect": "node scripts/probe-hardlock-sideeffect.mjs",
     "probe:antitamper": "node scripts/probe-antitamper.mjs",
     "probe:upload": "node scripts/probe-feishu-upload.mjs",
-    "probe:scene": "node scripts/probe-scene-audit.mjs",
     "probe:tostring": "node scripts/probe-tostring-safety.mjs"
   },
   "devDependencies": {

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>审核台 — VaIMod 插件集市</title>
+<meta name="description" content="VaIMod 插件集市审核台：插件审核、上线下架、用户角色与封禁、审计日志。">
+<meta name="theme-color" content="#0d1117">
+<meta name="color-scheme" content="dark">
+<meta name="robots" content="noindex,nofollow">
+<link rel="icon" type="image/svg+xml" href="/assets/logo.svg">
+<link rel="stylesheet" href="../assets/pm.css">
+</head>
+<body>
+<header class="pm-top">
+  <div class="pm-wrap pm-top-in">
+    <div class="pm-brand"><a href="https://vaimod.pages.dev/" aria-label="VaIMod 官网"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="pmlg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4493f8"/><stop offset="1" stop-color="#1f6feb"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#pmlg)"/><path d="M9 10.5 L16 22 L23 10.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="23" cy="10.5" r="2" fill="#fff"/></svg><span class="bt">Va<b>I</b>Mod</span></a><span class="pm-brand-sub">审核台 · AC</span></div>
+    <nav class="pm-nav" aria-label="审核台导航">
+      <a href="/PM/">← 插件集市</a>
+      <a href="/PM/#dev">开发者中心</a>
+    </nav>
+    <div id="authArea" class="pm-autharea"><span class="pm-skel pm-skel-pill" aria-hidden="true"></span></div>
+  </div>
+</header>
+
+<main class="pm-wrap pm-acmain">
+  <section id="gateBox" class="pm-panel pm-gate">
+    <div class="pm-skel pm-skel-line pm-skel-title" aria-hidden="true"></div>
+    <div class="pm-skel pm-skel-line" aria-hidden="true"></div>
+    <div class="pm-skel pm-skel-line pm-skel-short" aria-hidden="true"></div>
+    <div class="pm-skel pm-skel-btn pm-skel-btn-wide" aria-hidden="true"></div>
+  </section>
+
+  <section id="adminApp" hidden>
+    <div class="pm-ac-head">
+      <div>
+        <div class="pm-kicker">ADMIN CONSOLE</div>
+        <h1>审核台</h1>
+        <p id="whoami" class="pm-hint"></p>
+      </div>
+      <div id="roleLegend" class="pm-hint"></div>
+    </div>
+
+    <div id="statsGrid" class="pm-statgrid" aria-live="polite">
+      <div class="pm-stat pm-skel" aria-hidden="true"></div>
+      <div class="pm-stat pm-skel" aria-hidden="true"></div>
+      <div class="pm-stat pm-skel" aria-hidden="true"></div>
+      <div class="pm-stat pm-skel" aria-hidden="true"></div>
+      <div class="pm-stat pm-skel" aria-hidden="true"></div>
+    </div>
+
+    <div class="pm-actabs" role="tablist" aria-label="审核台分区">
+      <button type="button" class="pm-actab on" data-actab="plugins">插件审核</button>
+      <button type="button" class="pm-actab" data-actab="users">用户管理</button>
+      <button type="button" class="pm-actab" data-actab="audit">审计日志</button>
+    </div>
+
+    <section id="tabPlugins" class="pm-acsection">
+      <div class="pm-toolbar">
+        <div class="pm-chips" id="statusChips">
+          <button type="button" class="pm-chip on" data-status="">全部</button>
+          <button type="button" class="pm-chip" data-status="pending">待审核</button>
+          <button type="button" class="pm-chip" data-status="published">已上线</button>
+          <button type="button" class="pm-chip" data-status="rejected">已驳回</button>
+          <button type="button" class="pm-chip" data-status="offline">已下架</button>
+        </div>
+        <form id="adminSearchForm" class="pm-inline-form">
+          <input id="adminSearchInput" type="search" placeholder="搜索插件 / slug / 作者…" aria-label="搜索插件">
+          <button type="submit" class="pm-btn pm-btn-sm">搜索</button>
+        </form>
+      </div>
+      <div id="adminPluginList" class="pm-aclist" aria-live="polite"></div>
+    </section>
+
+    <section id="tabUsers" class="pm-acsection" hidden>
+      <form id="userSearchForm" class="pm-inline-form">
+        <input id="userSearchInput" type="search" placeholder="搜索用户名 / 邮箱 / 昵称…" aria-label="搜索用户">
+        <button type="submit" class="pm-btn pm-btn-sm">搜索</button>
+      </form>
+      <div id="userList" class="pm-aclist" aria-live="polite"></div>
+      <div id="userPager" class="pm-pager"></div>
+    </section>
+
+    <section id="tabAudit" class="pm-acsection" hidden>
+      <div id="auditList" class="pm-aclist" aria-live="polite"></div>
+    </section>
+  </section>
+</main>
+
+<dialog id="reviewDialog" class="pm-dialog pm-dialog-wide">
+  <div class="pm-dialog-card">
+    <button type="button" class="pm-close" id="reviewClose" aria-label="关闭">×</button>
+    <div id="reviewContent"></div>
+  </div>
+</dialog>
+
+<footer class="pm-foot">
+  <div class="pm-wrap pm-foot-in">
+    <span>© <span id="yr"></span> VaIMod · 插件集市审核台</span>
+    <a href="/PM/">返回插件集市</a>
+  </div>
+</footer>
+
+<script type="module" src="../assets/admin.js"></script>
+</body>
+</html>

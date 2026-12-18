@@ -8,7 +8,8 @@
 - 技术栈：TypeScript + Svelte 5 + Vite 6（vite-plugin-monkey），产物为 userscript。
 - 构建管线：`vite build` → javascript-obfuscator 五层混淆 → XOR(随机32B密钥)+GZIP 自解包加载器。
 - 发布：GitHub Actions（Build & Deploy）→ Cloudflare Pages 主源 `https://vaimod.pages.dev/VaIMod.user.js` + GitHub Pages 镜像 `https://vaimod.github.io/VaIMod/VaIMod.user.js`（Cloudflare Pages 直传需仓库 secrets `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID`，未配置时自动跳过）。
-- 版本：deploy 计数制，当前 **v44**。`src/version.ts` 由 `scripts/deploy.mjs` 自动生成，**勿手改**。
+- 版本：1.0.0（「1.0.0 纪念版」）起改为 `aaa.bbb.ccc` 自动版本——`scripts/version.mjs` 按 main 提交计数相对基线（基线提交计数 96 = 1.0.0）计算，`ccc` 满 100 进位到 `bbb`、`bbb` 满 100 进位到 `aaa`，**不再手动改版本号**；tag 构建直接用 tag 名。`src/version.ts` 仍由 `scripts/deploy.mjs` 自动生成，**勿手改**。
+- 插件集市：静态页 `public/PM/`（首页 `/PM/`、审核台 `/PM/AC`），Pages Functions `functions/`（D1 `vaimod-pm` + KV + Turnstile），表结构 `database/schema.sql`，绑定配置 `wrangler.toml`；Cloudflare Pages 部署时会自动带上 functions 与绑定。
 - 仓库本地路径：`D:\Desktop\文件\VaIMod`（2026-11 从 `D:\Desktop\VaIMod` 迁移）。远端 `VaIMod/VaIMod` main。
 - 提交身份：`git -c user.name=Maxkore-Geek -c user.email=Maxkore-Geek@users.noreply.github.com`；不改仓库全局 user.name。
 

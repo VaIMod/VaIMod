@@ -1,0 +1,102 @@
+-- VaIMod 插件集市 / 账号与审核系统 Schema（Cloudflare D1 / SQLite）
+-- 与 Workers KV 分工：
+--   D1  ：权威数据（账号、会话记录、插件元数据与版本源码、审核状态、审计日志）
+--   KV  ：会话热缓存、插件线上源码缓存、限流计数、用户信息缓存
+
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  display_name TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  avatar TEXT,
+  bio TEXT,
+  role TEXT NOT NULL DEFAULT 'developer'
+    CHECK (role IN ('security_admin', 'super_admin', 'admin', 'developer')),
+  banned INTEGER NOT NULL DEFAULT 0,
+  ban_reason TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  last_login_at INTEGER
+);
+
+-- 系统唯一核心管理员：安全策略管理员（首个注册账号自动获得）
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_single_security_admin
+  ON users (role) WHERE role = 'security_admin';
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  ip_hash TEXT,
+  ua_hash TEXT,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id);
+
+CREATE TABLE IF NOT EXISTS plugins (
+  id TEXT PRIMARY KEY,
+  owner_id TEXT NOT NULL,
+  slug TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  plugin_uid TEXT NOT NULL,
+  name TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT '工具',
+  tags TEXT NOT NULL DEFAULT '[]',
+  icon TEXT NOT NULL DEFAULT '',
+  logo TEXT NOT NULL DEFAULT '',
+  cover TEXT NOT NULL DEFAULT '',
+  homepage TEXT NOT NULL DEFAULT '',
+  license TEXT NOT NULL DEFAULT '',
+  version TEXT NOT NULL,
+  changelog TEXT NOT NULL DEFAULT '',
+  code TEXT NOT NULL,
+  code_sha256 TEXT NOT NULL,
+  code_size INTEGER NOT NULL,
+  scan_report TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending', 'published', 'rejected', 'offline')),
+  reject_reason TEXT,
+  live_version TEXT,
+  live_sha256 TEXT,
+  downloads INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  published_at INTEGER,
+  reviewed_by TEXT,
+  reviewed_at INTEGER,
+  FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_plugins_owner ON plugins (owner_id);
+CREATE INDEX IF NOT EXISTS idx_plugins_status ON plugins (status);
+CREATE INDEX IF NOT EXISTS idx_plugins_live ON plugins (live_version, published_at);
+
+CREATE TABLE IF NOT EXISTS plugin_versions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  plugin_id TEXT NOT NULL,
+  version TEXT NOT NULL,
+  changelog TEXT NOT NULL DEFAULT '',
+  code TEXT NOT NULL,
+  code_sha256 TEXT NOT NULL,
+  code_size INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  UNIQUE (plugin_id, version),
+  FOREIGN KEY (plugin_id) REFERENCES plugins(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_plugin_versions_plugin ON plugin_versions (plugin_id);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  actor_id TEXT,
+  action TEXT NOT NULL,
+  target_type TEXT,
+  target_id TEXT,
+  detail TEXT,
+  ip_hash TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs (created_at DESC);
