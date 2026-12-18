@@ -3,22 +3,23 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>VaIMod — ccw.site 的隐形变量手术台</title>
-<meta name="description" content="VaIMod：为 ccw.site 打造的变量手术台。明文读写、云数据直改、还原点、插件体系，八路 VM 钩子评分制自动选优，以及一套 document-start 就位的纵深安全系统。">
+<title>VaIMod — ccw.site 的变量与云数据面板</title>
+<meta name="description" content="VaIMod 是一个装进浏览器的 ccw.site 面板：直接读写变量和云数据，支持还原点、插件和多项防护。脚本在 document-start 注入，通过多个通道获取 VM。">
 <!-- VaIMod 官网元信息（v49）：主题色 / 社交卡片 / 规范地址。字体走本地系统栈，零第三方请求 -->
 <meta name="theme-color" content="#0d1117">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="dark light">
 <link rel="canonical" href="https://vaimod.pages.dev/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="VaIMod">
-<meta property="og:title" content="VaIMod — ccw.site 的隐形变量手术台">
-<meta property="og:description" content="VaIMod：为 ccw.site 打造的变量手术台。明文读写、云数据直改、还原点、插件体系，八路 VM 钩子评分制自动选优，以及一套 document-start 就位的纵深安全系统。">
+<meta property="og:title" content="VaIMod — ccw.site 的变量与云数据面板">
+<meta property="og:description" content="VaIMod 是一个装进浏览器的 ccw.site 面板：直接读写变量和云数据，支持还原点、插件和多项防护。脚本在 document-start 注入，通过多个通道获取 VM。">
 <meta property="og:url" content="https://vaimod.pages.dev/">
 <meta property="og:locale" content="zh_CN">
 <meta name="twitter:card" content="summary">
-<meta name="twitter:title" content="VaIMod — ccw.site 的隐形变量手术台">
-<meta name="twitter:description" content="VaIMod：为 ccw.site 打造的变量手术台。明文读写、云数据直改、还原点、插件体系，八路 VM 钩子评分制自动选优，以及一套 document-start 就位的纵深安全系统。">
-<link rel="stylesheet" href="./assets/site.css?v=51">
+<meta name="twitter:title" content="VaIMod — ccw.site 的变量与云数据面板">
+<meta name="twitter:description" content="VaIMod 是一个装进浏览器的 ccw.site 面板：直接读写变量和云数据，支持还原点、插件和多项防护。脚本在 document-start 注入，通过多个通道获取 VM。">
+<script src="./assets/theme-init.js"></script>
+<link rel="stylesheet" href="./assets/site.css?v=52">
 <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
 </head>
 <body>
@@ -36,7 +37,14 @@
     <a href="https://vaimod.pages.dev/PM/">插件集市</a>
     <a href="./install.html">安装</a>
   </nav>
-  <div class="right"><span class="pulse" aria-hidden="true"></span>document-start / tampermonkey</div>
+  <div class="hdr-tools">
+    <div class="theme-switch" role="group" aria-label="主题">
+      <button type="button" data-theme-set="light" title="浅色" aria-label="浅色主题" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button>
+      <button type="button" data-theme-set="dark" title="深色" aria-label="深色主题" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <button type="button" data-theme-set="system" title="跟随系统" aria-label="跟随系统主题" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></button>
+    </div>
+    <div class="right"><span class="pulse" aria-hidden="true"></span>document-start 注入</div>
+  </div>
 </header>
 
 <!-- ================= HERO ================= -->
@@ -52,20 +60,20 @@
     <path d="M9 10.5 L16 22 L23 10.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
     <circle cx="23" cy="10.5" r="2" fill="#fff"/>
   </svg>
-  <div class="kicker rv">CCW.SITE · USERSCRIPT · STEALTH-FIRST</div>
+  <div class="kicker rv">CCW.SITE · USERSCRIPT · DOCUMENT-START</div>
   <h1 class="rv rv-d1" style="font-family:var(--disp);font-weight:800;font-size:clamp(56px,11vw,148px);line-height:.95;letter-spacing:-.015em">
     <span style="color:var(--ink)">Va</span><span style="color:var(--amber);display:inline-block;transform:translateY(-.02em)">I</span><span style="color:var(--ink)">Mod</span>
   </h1>
   <p class="sub rv rv-d2" style="margin-top:34px;max-width:560px;font-size:clamp(16px,1.6vw,19px);color:var(--ink-dim)">
-    一把装进浏览器的<strong style="color:var(--ink);font-weight:500">隐形变量手术台</strong>：明文读写每一个变量、直改云数据、
-    一键回滚任意时刻。从 <strong style="color:var(--ink);font-weight:500">document-start</strong> 那一刻起，整套纵深安全系统已经在岗——
-    面板在 closed shadow 里，别人看不见，也碰不到。
+    给 ccw.site 加一个<strong style="color:var(--ink);font-weight:500">变量与云数据面板</strong>：明文查看和修改变量，直接改云数据，
+    可以退回之前某个时刻的状态。脚本在 <strong style="color:var(--ink);font-weight:500">document-start</strong> 注入，
+    面板挂在 closed shadow 里，页面脚本读不到也改不了。
   </p>
   <div class="meta rv rv-d3">
     <span>版本 <b id="ver">v__VAIMOD_VERSION__</b></span>
     <span>注入时机 <b>document-start</b></span>
     <span>面板 <b>closed Shadow DOM</b></span>
-    <span>回归基线 <b>探针 54 项断言全绿</b></span>
+    <span>回归测试 <b>探针 54 项断言通过</b></span>
   </div>
   <div class="cta rv rv-d3" style="margin-top:44px;display:flex;gap:14px;flex-wrap:wrap">
     <a class="btn btn-primary" href="./install.html">安装最新版 <span class="arr">→</span></a>
@@ -76,10 +84,10 @@
 
 <!-- ================= 统计带 ================= -->
 <div class="stats rv" style="margin-bottom:clamp(56px,9vh,110px)">
-  <div class="stat"><div class="n">08</div><div class="l">VM 获取通道 · 评分制</div></div>
+  <div class="stat"><div class="n">08</div><div class="l">VM 获取通道（评分制）</div></div>
   <div class="stat"><div class="n">11</div><div class="l">纵深防御层</div></div>
-  <div class="stat"><div class="n">54</div><div class="l">探针断言全绿</div></div>
-  <div class="stat"><div class="n">3s</div><div class="l">VM 看门狗自愈周期</div></div>
+  <div class="stat"><div class="n">54</div><div class="l">探针断言通过</div></div>
+  <div class="stat"><div class="n">3s</div><div class="l">VM 看门狗检查周期</div></div>
 </div>
 
 <!-- ================= 01 运行流程总览 ================= -->
@@ -87,11 +95,11 @@
   <div class="sec-head rv">
     <span class="no">01</span>
     <h2>运行流程</h2>
-    <span class="hint">BOOT CHAIN · ONE PASS</span>
+    <span class="hint">启动顺序</span>
   </div>
   <p class="lede rv">
-    页面第一行代码执行之前，防线已经排好队。<b>document-start 注入 → 双前哨设卡 → 反检测就位 → CSP 封锁对抗 → VM 八路捕获 → 面板挂载 → 常驻纵深</b>，
-    一条链走完，之后进入持续巡逻。
+    脚本在 <b>document-start</b> 注入，在页面自己的代码运行前依次完成：双前哨设卡、反检测钩子、CSP 拦截、VM 捕获、面板挂载，
+    之后转入常驻检查。每一步独立生效，前一步失败时后一步继续处理。
   </p>
   <figure class="board rv">
     <svg viewBox="0 0 1040 190" role="img" aria-label="启动链流程图">
@@ -123,7 +131,7 @@
 
         <rect class="bd-box" x="898" y="52" width="120" height="56" rx="2"/>
         <text class="bd-dim" x="958" y="76" text-anchor="middle">页面加载</text>
-        <text class="bd-faint" x="958" y="95" text-anchor="middle" font-size="10">零感知 · 照常运行</text>
+        <text class="bd-faint" x="958" y="95" text-anchor="middle" font-size="10">正常加载</text>
 
         <!-- 连接箭头 -->
         <g class="bd-flow" stroke-width="1.4">
@@ -143,7 +151,7 @@
         <text class="bd-faint" x="810" y="140" text-anchor="middle">t ≈ VM 就绪即挂载</text>
         <line class="bd-line" x1="10" y1="122" x2="1018" y2="122" stroke-dasharray="3 5"/>
       </g>
-      <text class="bd-faint" x="10" y="175" font-size="10">上方每一站失效，下一站兜底 —— 单点失效不破防。</text>
+      <text class="bd-faint" x="10" y="175" font-size="10">每一步独立生效，前一步失败时后一步继续处理。</text>
     </svg>
     <figcaption>FIG.01 — 启动链总览 · 完整版见「运行流程」</figcaption>
   </figure>
@@ -157,10 +165,10 @@
   <div class="sec-head rv">
     <span class="no">02</span>
     <h2>安全体系</h2>
-    <span class="hint">DEPTH BY LAYER</span>
+    <span class="hint">分层说明</span>
   </div>
   <p class="lede rv">
-    防御不是事后补丁，而是<b>一条在页面第一行代码之前就排好队的纵深链</b>。每层只做一件事，上层失效下层兜底。
+    防护层都在页面代码执行前装好，各自独立。一层被绕过，后面的层仍然生效。
   </p>
   <div class="chain" style="margin-bottom:0">
     <div class="chain-item rv">
@@ -169,23 +177,23 @@
         <h4>SecureGuard 前哨<code>secure-guardFront</code></h4>
         <div class="cd">DOCUMENT-START · 第一优先级</div>
       </div>
-      <div class="ct">抢先净化易被利用的全局实例，<b>变量名保护</b>同步上膛——在游戏代码有机会动手之前。</div>
+      <div class="ct">在站点代码运行之前，先清理容易被利用的全局对象，并启用<b>变量名保护</b>。</div>
     </div>
     <div class="chain-item rv">
       <div class="step">⓪′</div>
       <div>
-        <h4>SigGuard 双注册咽喉<code>sig-guardFront</code></h4>
+        <h4>SigGuard 注册检查<code>sig-guardFront</code></h4>
         <div class="cd">EXTENSIONS.REGISTER + EXTENSIONMANAGER</div>
       </div>
-      <div class="ct">官方扩展注册与项目扩展管理器<b>双路设卡</b>，新注册的类原型逐个过检；作品加载完成的 burst 信号触发全量重扫。</div>
+      <div class="ct">在官方扩展注册和项目扩展管理器两处检查新注册的类原型；作品加载完成后会再全量扫描一次。</div>
     </div>
     <div class="chain-item rv">
       <div class="step">①</div>
       <div>
-        <h4>Stealth 隐身宿主<code>stealth.ts</code></h4>
+        <h4>Stealth 面板宿主<code>stealth.ts</code></h4>
         <div class="cd">CLOSED SHADOW DOM</div>
       </div>
-      <div class="ct">面板全部 UI 住进 <b>closed 模式 Shadow DOM</b>：页面脚本 querySelectorAll 永远查不进去。</div>
+      <div class="ct">面板所有 UI 都在 <b>closed 模式的 Shadow DOM</b> 里，页面脚本用 querySelectorAll 查不到。</div>
     </div>
     <div class="chain-item rv">
       <div class="step">④</div>
@@ -193,7 +201,7 @@
         <h4>蜜罐哨兵<code>honeypotGuard</code></h4>
         <div class="cd">DECOY · 8S PATROL</div>
       </div>
-      <div class="ct">布下探测者才看得见的诱饵面：谁伸手碰诱饵，等于自报家门。8 秒一轮巡逻确认诱饵完好。</div>
+      <div class="ct">放置只有探测脚本才会去碰的诱饵对象，谁碰了就会记录；每 8 秒检查一次诱饵是否被改动。</div>
     </div>
     <div class="chain-item rv">
       <div class="step">VM+</div>
@@ -201,7 +209,7 @@
         <h4>VM 劫持加固<code>vm-hardening</code></h4>
         <div class="cd">WATCHDOG 3S · SELF-HEAL</div>
       </div>
-      <div class="ct">引用健康<b>看门狗</b>每 3 秒验证，站点重建 vm 自动重连；巡检登记表寄存<b>不可枚举随机 Symbol</b>；访问器锁被绕 100ms 内重新钉死。</div>
+      <div class="ct">每 3 秒检查一次 <b>VM 引用</b>是否有效，站点重建 VM 后自动重连；检查登记表保存在<b>不可枚举的随机 Symbol</b> 上；访问器锁被绕过时 100ms 内恢复。</div>
     </div>
   </div>
   <div class="cta rv" style="margin-top:clamp(32px,5vh,52px)">
@@ -214,32 +222,32 @@
   <div class="sec-head rv">
     <span class="no">03</span>
     <h2>特性</h2>
-    <span class="hint">SIX SURFACES · ONE PANEL</span>
+    <span class="hint">功能</span>
   </div>
   <div class="layers">
     <div class="layer rv">
       <h4>变量面板</h4>
-      <p>读接口永远返回<b>明文真值</b>，每个变量可单独锁定；整表读取比逐条快约 4 倍。</p>
+      <p>读取时返回<b>明文值</b>，不编码也不混淆；每个变量可以单独锁定；整表读取比逐条快约 4 倍。</p>
     </div>
     <div class="layer rv">
       <h4>云数据双库直改</h4>
-      <p>project / user 双作用域直接读写，保存走<b>双通道</b>，失败必回滚镜像并明确报错。</p>
+      <p>直接读写 project 和 user 两个作用域，保存走<b>两条通道</b>，都失败时回滚本地副本并报错。</p>
     </div>
     <div class="layer rv">
       <h4>还原点</h4>
-      <p>变量、列表、云数据打包成命名快照，应用失败<b>自动回滚</b>，绝不留半应用状态。</p>
+      <p>把变量、列表、云数据保存为命名快照，应用失败时<b>自动回滚</b>，不会只改一半。</p>
     </div>
     <div class="layer rv">
       <h4>插件体系</h4>
-      <p>一个 .js 就是一个插件：bodySig 指纹校验、HTML 消毒、toString 白名单全套环境红利。</p>
+      <p>一个 .js 就是一个插件：可用 bodySig 校验源码、自动消毒 HTML、复用 toString 白名单。</p>
     </div>
     <div class="layer rv">
       <h4>配置包</h4>
-      <p>重命名规则、锁定表、还原点、插件清单走一份 JSON 主配置，<b>条目级合并</b>不清空用户数据。</p>
+      <p>重命名规则、锁定表、还原点、插件清单放在一份 JSON 里，导入时<b>按条目合并</b>，不会清空已有数据。</p>
     </div>
     <div class="layer rv">
       <h4>多面板</h4>
-      <p>工具页 SB3 工具箱、飞书页直连文档图床、系统页还原点与诊断；rAF 合帧拖拽零布局抖动。</p>
+      <p>工具页有 SB3 工具箱，飞书页可直接打开文档和图床，系统页集中放还原点和诊断；拖拽用 rAF 合帧，不会引起页面重排。</p>
     </div>
   </div>
   <div class="cta rv" style="margin-top:clamp(32px,5vh,52px)">
@@ -252,10 +260,10 @@
   <div class="sec-head rv">
     <span class="no">04</span>
     <h2>VM 钩子</h2>
-    <span class="hint">8 CHANNELS · SCORE-AUTO-SELECT</span>
+    <span class="hint">8 个通道</span>
   </div>
   <p class="lede rv">
-    八路钩子并行待命，按<b>评分制实时排名</b>（成功率 × 速度 × 新鲜度）自动选优——当前环境哪个通道最稳，就用哪个。
+    8 个通道同时工作，每轮按<b>评分</b>（成功率 × 速度 × 新鲜度）重新排序，优先使用当前环境下成功率最高的那个。
   </p>
   <figure class="board rv">
     <svg viewBox="0 0 1040 300" role="img" aria-label="VM 通道评分示意">
@@ -281,7 +289,7 @@
         <text class="bd-dim" x="10" y="178">Eureka / iframe / 全局扫描</text>
         <rect class="bd-box" x="180" y="164" width="620" height="18" rx="2"/>
         <rect fill="rgba(68,147,248,.38)" x="180" y="164" width="220" height="18" rx="2"/>
-        <text class="bd-faint" x="820" y="178" font-size="11">0.35 · 轮询 · 兜底</text>
+        <text class="bd-faint" x="820" y="178" font-size="11">0.35 · 轮询 · 备用</text>
 
         <text class="bd-ok" x="10" y="214">bind 劫持</text>
         <rect class="bd-box-ok" x="180" y="200" width="620" height="18" rx="2"/>
@@ -311,37 +319,37 @@
   <div class="sec-head rv">
     <span class="no">05</span>
     <h2>站内导航</h2>
-    <span class="hint">SITEMAP</span>
+    <span class="hint">页面</span>
   </div>
   <div class="cards rv">
     <a class="card" href="./flow.html">
-      <span class="cno">PAGE 01</span><h3>运行流程</h3>
-      <p>document-start 到常驻巡逻的完整时序：每一站做什么、失败谁来兜底。</p>
+      <span class="cno">01</span><h3>运行流程</h3>
+      <p>从 document-start 注入到常驻检查的完整顺序。</p>
       <span class="go">→</span>
     </a>
     <a class="card" href="./features.html">
-      <span class="cno">PAGE 02</span><h3>特性详解</h3>
-      <p>变量面板、云数据、还原点、插件、配置包、多面板——六面一板的完整能力。</p>
+      <span class="cno">02</span><h3>特性详解</h3>
+      <p>变量面板、云数据、还原点、插件、配置包、多面板六项功能。</p>
       <span class="go">→</span>
     </a>
     <a class="card" href="./vm.html">
-      <span class="cno">PAGE 03</span><h3>VM 钩子</h3>
-      <p>八路通道、评分制自动选优、3 秒看门狗、反检测七组钩子、CSP 封锁对抗的技术全解。</p>
+      <span class="cno">03</span><h3>VM 钩子</h3>
+      <p>8 个获取通道、评分排序、3 秒看门狗、反检测钩子和 CSP 拦截的实现。</p>
       <span class="go">→</span>
     </a>
     <a class="card" href="./security.html">
-      <span class="cno">PAGE 04</span><h3>安全体系</h3>
-      <p>11 层纵深防御：从双前哨到蜜罐哨兵，从完整性到反指纹的完整防线清单。</p>
+      <span class="cno">04</span><h3>安全体系</h3>
+      <p>11 层防护的清单：双前哨、蜜罐、完整性校验和反指纹。</p>
       <span class="go">→</span>
     </a>
     <a class="card" href="./install.html">
-      <span class="cno">PAGE 05</span><h3>安装</h3>
-      <p>Tampermonkey 一键安装，30 秒完成隐身，自动更新内置。</p>
+      <span class="cno">05</span><h3>安装</h3>
+      <p>通过 Tampermonkey 安装，内置自动更新。</p>
       <span class="go">→</span>
     </a>
     <a class="card" href="https://github.com/VaIMod/VaIMod">
-      <span class="cno">EXTERNAL</span><h3>GitHub</h3>
-      <p>完全开源：源码、构建流水线、探针断言全部可审计。</p>
+      <span class="cno">外部</span><h3>GitHub</h3>
+      <p>代码完全开源，包含构建流程和探针断言。</p>
       <span class="go">↗</span>
     </a>
   </div>
@@ -365,6 +373,6 @@
 
 </div>
 
-<script src="./assets/site.js?v=51" defer></script>
+<script src="./assets/site.js?v=52" defer></script>
 </body>
 </html>

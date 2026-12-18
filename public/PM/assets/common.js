@@ -1,6 +1,68 @@
 // VaIMod 插件集市公共前端工具（无第三方依赖）
 export const API = '/PM/api';
 
+// ---------------- 主题：浅色 / 深色 / 跟随系统（与官网共用 localStorage 键） ----------------
+const THEME_KEY = 'vaimod-theme';
+const lightMedia = typeof window !== 'undefined' && window.matchMedia
+  ? window.matchMedia('(prefers-color-scheme: light)')
+  : null;
+
+function readThemePref() {
+  let pref = 'system';
+  try {
+    pref = localStorage.getItem(THEME_KEY) || 'system';
+  } catch {
+    pref = 'system';
+  }
+  return pref === 'light' || pref === 'dark' ? pref : 'system';
+}
+
+export function currentTheme() {
+  return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+}
+
+function applyTheme(pref, persist) {
+  const resolved = pref === 'light' || pref === 'dark' ? pref : lightMedia && lightMedia.matches ? 'light' : 'dark';
+  const root = document.documentElement;
+  root.setAttribute('data-theme', resolved);
+  root.setAttribute('data-theme-pref', pref);
+  if (persist) {
+    try {
+      localStorage.setItem(THEME_KEY, pref);
+    } catch {
+      /* ignore */
+    }
+  }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', resolved === 'light' ? '#f6f8fa' : '#0d1117');
+  document.querySelectorAll('[data-theme-set]').forEach((btn) => {
+    btn.setAttribute('aria-pressed', String(btn.getAttribute('data-theme-set') === pref));
+  });
+  try {
+    window.dispatchEvent(new CustomEvent('vaimod:themechange', { detail: { theme: resolved, pref } }));
+  } catch {
+    /* ignore */
+  }
+}
+
+function initTheme() {
+  applyTheme(readThemePref(), false);
+  document.querySelectorAll('[data-theme-set]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyTheme(btn.getAttribute('data-theme-set') || 'system', true);
+    });
+  });
+  if (lightMedia) {
+    const onChange = () => {
+      if (readThemePref() === 'system') applyTheme('system', false);
+    };
+    if (lightMedia.addEventListener) lightMedia.addEventListener('change', onChange);
+    else if (lightMedia.addListener) lightMedia.addListener(onChange);
+  }
+}
+
+initTheme();
+
 export class ApiClientError extends Error {
   constructor(status, message, code) {
     super(message || `HTTP ${status}`);

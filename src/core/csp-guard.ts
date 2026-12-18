@@ -82,6 +82,21 @@ function sweepExisting(root: ParentNode): number {
   return removed;
 }
 
+/**
+ * 兜底入口：清扫当前 DOM 里漏网的 CSP meta。
+ * 供需要确保跨域网络通道可用的模块调用（如插件集市下载插件源码前）。
+ * 返回本次摘除数量。
+ */
+export function purgeCspMetas(): number {
+  try {
+    const n = sweepExisting(document);
+    sweptCount += n;
+    return n;
+  } catch {
+    return 0;
+  }
+}
+
 export interface CspGuardReport {
   installed: boolean;
   blocked: number; // 同步链拒绝挂载 / 属性写入次数
@@ -289,6 +304,35 @@ export function installCspGuard(): void {
     Element.prototype.insertAdjacentHTML = wrappedAdjHtml as typeof Element.prototype.insertAdjacentHTML;
   } catch {
     /* ignore */
+  }
+
+  // ⑥b document.write / writeln：解析期整段 HTML 写入里的 CSP meta 同样剥离
+  // （对齐「反 CCW CSP」userscript 的 document.head.prepend 拦截，但覆盖写字符串一路；
+  //   预滤沿用 ⑥ 的廉价判定，绝大多数 write 一次长度/子串检查便放行）
+  for (const method of ['write', 'writeln'] as const) {
+    try {
+      const orig = Document.prototype[method] as (...args: string[]) => void;
+      const wrapped = function (this: Document, ...args: string[]): void {
+        let hit = false;
+        for (let i = 0; i < args.length; i++) {
+          const s = String(args[i]);
+          if (s.length >= 24 && CSP_HTTP_EQUIV_RE.test(s)) {
+            const stripped = stripCspMetas(s);
+            if (stripped !== s) {
+              args[i] = stripped;
+              hit = true;
+            }
+          }
+        }
+        if (hit) blockedCount++;
+        orig.apply(this, args);
+      };
+      markNative(wrapped, method);
+      (Document.prototype as unknown as Record<string, (...args: string[]) => void>)[method] =
+        wrapped;
+    } catch {
+      /* ignore */
+    }
   }
 
   // ⑦ 观察器兜底（异步、覆盖嵌套容器）：摘除绕过同步链的 CSP meta

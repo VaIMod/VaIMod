@@ -12,6 +12,7 @@ import {
   skeletonCards,
   pluginLogoNode,
   pluginCoverNode,
+  currentTheme,
   API,
 } from './common.js';
 
@@ -135,6 +136,13 @@ async function logout() {
 }
 
 // ---------------- Turnstile ----------------
+function setTurnstileState(text, kind = '') {
+  const box = $('turnstileState');
+  if (!box) return;
+  box.textContent = text;
+  box.className = 'pm-turnstile-hint' + (kind ? ' ' + kind : '');
+}
+
 function resetTurnstile() {
   state.tsToken = '';
   if (state.tsWidget !== null && window.turnstile) {
@@ -144,47 +152,89 @@ function resetTurnstile() {
       /* ignore */
     }
   }
+  setTurnstileState('请完成人机验证');
 }
 
+let tsMountSeq = 0;
+
+/**
+ * 渲染人机验证组件。组件固定挂在登录/注册弹窗里（不在表单内部），
+ * 因此切换标签页时不会跟着隐藏；若 meta 尚未加载完成会先补拉再挂载。
+ */
 function mountTurnstile() {
-  clear(state.tsTimer);
-  const tryMount = () => {
+  clearTimeout(state.tsTimer);
+  const seq = ++tsMountSeq;
+  const tryMount = async (attempt = 0) => {
+    if (seq !== tsMountSeq) return;
     if (!els.authDialog.open) return;
+    if (!state.meta) {
+      try {
+        state.meta = await api('/meta');
+      } catch {
+        if (seq === tsMountSeq) state.tsTimer = setTimeout(() => tryMount(attempt + 1), 500);
+        return;
+      }
+      if (seq !== tsMountSeq) return;
+    }
     const siteKey = state.meta && state.meta.siteKey;
     if (!siteKey) {
       setAuthError('人机验证未配置，暂时无法登录或注册');
+      setTurnstileState('人机验证不可用', 'err');
       return;
     }
     if (!window.turnstile) {
-      state.tsTimer = setTimeout(tryMount, 350);
+      if (attempt > 60) {
+        setAuthError('人机验证脚本加载失败，请检查网络后刷新页面');
+        setTurnstileState('加载失败', 'err');
+        return;
+      }
+      setTurnstileState('正在加载人机验证…');
+      state.tsTimer = setTimeout(() => tryMount(attempt + 1), 250);
       return;
     }
     if (state.tsWidget !== null) {
-      resetTurnstile();
+      try {
+        window.turnstile.reset(state.tsWidget);
+      } catch {
+        /* ignore */
+      }
+      state.tsToken = '';
+      setTurnstileState('请完成人机验证');
       return;
     }
     try {
+      els.turnstileBox.innerHTML = '';
+      setTurnstileState('正在加载人机验证…');
       state.tsWidget = window.turnstile.render(els.turnstileBox, {
         sitekey: siteKey,
-        theme: 'dark',
+        theme: currentTheme(),
+        size: 'flexible',
+        appearance: 'always',
         callback: (token) => {
           state.tsToken = token;
           setAuthError('');
+          setTurnstileState('验证通过', 'ok');
         },
         'expired-callback': () => {
           state.tsToken = '';
+          setTurnstileState('验证已过期，请重新验证', 'err');
+        },
+        'timeout-callback': () => {
+          state.tsToken = '';
+          setTurnstileState('验证超时，请重试', 'err');
         },
         'error-callback': () => {
           state.tsToken = '';
           setAuthError('人机验证加载失败，请刷新页面重试');
+          setTurnstileState('加载失败，请刷新重试', 'err');
         },
       });
     } catch {
       state.tsWidget = null;
-      state.tsTimer = setTimeout(tryMount, 600);
+      state.tsTimer = setTimeout(() => tryMount(attempt + 1), 500);
     }
   };
-  tryMount();
+  tryMount(0);
 }
 
 function setAuthError(msg) {
@@ -206,9 +256,8 @@ function switchAuthTab(tab) {
   $('authSub').textContent =
     state.authTab === 'login'
       ? '登录后可上传插件、管理账号；管理员可进入审核台。'
-      : '注册需通过 Cloudflare Turnstile 人机验证；首个账号自动成为安全策略管理员。';
+      : '注册前需完成人机验证；第一个注册的账号会成为安全策略管理员。';
   setAuthError('');
-  resetTurnstile();
 }
 
 function openAuth(tab = 'login') {
@@ -229,6 +278,20 @@ $('authClose').addEventListener('click', closeAuth);
 els.authDialog.addEventListener('close', () => {
   resetTurnstile();
   setAuthError('');
+});
+
+// 主题切换时重绘 Turnstile，使其配色跟随站点
+window.addEventListener('vaimod:themechange', () => {
+  if (!els.authDialog.open || state.tsWidget === null) return;
+  try {
+    if (window.turnstile && window.turnstile.remove) window.turnstile.remove(state.tsWidget);
+  } catch {
+    /* ignore */
+  }
+  state.tsWidget = null;
+  state.tsToken = '';
+  els.turnstileBox.innerHTML = '';
+  mountTurnstile();
 });
 els.authDialog.addEventListener('click', (e) => {
   if (e.target === els.authDialog) closeAuth();
@@ -301,7 +364,7 @@ async function onRegisterSubmit(e) {
     closeAuth();
     renderAuthArea();
     renderDev();
-    toast(data.firstAdmin ? '注册成功，你是系统唯一安全策略管理员' : '注册成功，已自动登录');
+    toast(data.firstAdmin ? '注册成功，你已成为安全策略管理员' : '注册成功，已自动登录');
   } catch (err) {
     setAuthError(err.message || '注册失败');
     resetTurnstile();

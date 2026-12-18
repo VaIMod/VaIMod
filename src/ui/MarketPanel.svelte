@@ -4,6 +4,7 @@
   // 所有列表数据来自 https://vaimod.pages.dev/PM/api（只读公开接口，CORS *）。
   import { parsePluginSource, PluginParseError, type PluginDef } from '../core/plugins';
   import { pluginRegistry } from '../core/plugin-registry';
+  import { purgeCspMetas } from '../core/csp-guard';
 
   let {
     onToast,
@@ -15,6 +16,27 @@
 
   const PM_ORIGIN = 'https://vaimod.pages.dev';
   const PM_API = `${PM_ORIGIN}/PM/api`;
+
+  /**
+   * 跨域取文本（CCW 页面域 → vaimod.pages.dev）。
+   * CCW 会往 document 里塞 <meta http-equiv="Content-Security-Policy">，
+   * 一旦生效 connect-src 就会拦掉这里的 fetch。cspGuard 在 document-start 已经
+   * 把这条注入链拦下；万一有漏网的 meta（或注入发生在守卫之前），这里再清扫
+   * 一次现有 DOM 并重试，避免"安装失败"变成死路。
+   */
+  async function fetchText(url: string): Promise<string> {
+    const opts: RequestInit = { credentials: 'omit', cache: 'no-store', mode: 'cors' };
+    try {
+      const res = await fetch(url, opts);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.text();
+    } catch (e) {
+      if (!purgeCspMetas()) throw e;
+      const res = await fetch(url, opts);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.text();
+    }
+  }
 
   interface MarketItem {
     slug: string;
@@ -71,9 +93,7 @@
     error = '';
     try {
       const url = `${PM_API}/plugins?limit=24${q.trim() ? `&q=${encodeURIComponent(q.trim())}` : ''}`;
-      const res = await fetch(url, { credentials: 'omit', cache: 'no-store' });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as { items?: MarketItem[]; total?: number };
+      const data = JSON.parse(await fetchText(url)) as { items?: MarketItem[]; total?: number };
       if (seq !== reqSeq) return;
       items = Array.isArray(data.items) ? data.items : [];
       total = typeof data.total === 'number' ? data.total : items.length;
@@ -142,9 +162,7 @@
     if (source === 'list') installing = label || url;
     else urlInstalling = true;
     try {
-      const res = await fetch(u.toString(), { credentials: 'omit', cache: 'no-store' });
-      if (!res.ok) throw new Error(`下载失败 HTTP ${res.status}`);
-      const src = await res.text();
+      const src = await fetchText(u.toString());
       if (src.length > 400_000) throw new Error('插件源码过大（>400KB）');
       const def = parsePluginSource(src) as BuiltinDef;
       if (def.type === 'patch') {
@@ -231,6 +249,9 @@
   {:else if error}
     <div class="svp-empty svp-market-err">
       <p>无法连接插件集市：{error}</p>
+      {#if /fetch|csp|network/i.test(error)}
+        <p>页面可能注入了 CSP 限制跨域请求，请刷新页面后重试。</p>
+      {/if}
       <button class="svp-btn svp-btn-sm" onclick={() => loadList(query)}>重试</button>
     </div>
   {:else if items.length === 0}

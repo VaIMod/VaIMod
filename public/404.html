@@ -6,12 +6,13 @@
 <title>404 · 页面不存在 — VaIMod</title>
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#0d1117">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="dark light">
 <script>
 /* 资源路径自适应：Cloudflare Pages 根路径 /，GitHub Pages 项目页 /VaIMod/ */
 (function () {
   var base = location.hostname.slice(-10) === '.github.io' ? '/VaIMod/' : '/';
-  document.write('<link rel="stylesheet" href="' + base + 'assets/site.css?v=51"><link rel="icon" type="image/svg+xml" href="' + base + 'assets/logo.svg">');
+  window.__vaimod404 = true;
+  document.write('<script src="' + base + 'assets/theme-init.js"><\/script><link rel="stylesheet" href="' + base + 'assets/site.css?v=52"><link rel="icon" type="image/svg+xml" href="' + base + 'assets/logo.svg">');
 })();
 </script>
 <style>
@@ -60,14 +61,21 @@
     <a href="/VaIMod/security.html">安全体系</a>
     <a href="/VaIMod/install.html">安装</a>
   </nav>
-  <div>404</div>
+  <div class="hdr-tools">
+    <div class="theme-switch" role="group" aria-label="主题">
+      <button type="button" data-theme-set="light" title="浅色" aria-label="浅色主题" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button>
+      <button type="button" data-theme-set="dark" title="深色" aria-label="深色主题" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+      <button type="button" data-theme-set="system" title="跟随系统" aria-label="跟随系统主题" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></button>
+    </div>
+    <div class="right">404</div>
+  </div>
 </header>
 
 <main class="notfound">
   <div class="rv in">
     <div class="nf-code">4<span class="zero">0</span>4</div>
     <div class="nf-title">页面不存在</div>
-    <p class="nf-desc">你访问的地址不在这台手术台上——它可能从未存在，也可能已被移动。</p>
+    <p class="nf-desc">这个地址没有对应的页面，可能是链接写错了，或者页面已经移动。</p>
     <div class="nf-path" id="nf-path">unknown</div>
     <div class="nf-cta">
       <a class="btn btn-primary" href="/VaIMod/">返回主页 <span class="arr">→</span></a>
@@ -111,6 +119,13 @@ if (location.hostname.slice(-10) !== '.github.io') {
     a.setAttribute('href', h.slice('/VaIMod'.length) || '/');
   });
 }
+/* 加载共享脚本以支持主题切换 */
+(function () {
+  var base = location.hostname.slice(-10) === '.github.io' ? '/VaIMod/' : '/';
+  var s = document.createElement('script');
+  s.src = base + 'assets/site.js?v=52';
+  document.body.appendChild(s);
+})();
 </script>
 </body>
 </html>

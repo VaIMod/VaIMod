@@ -6,10 +6,11 @@
 <title>审核台 — VaIMod 插件集市</title>
 <meta name="description" content="VaIMod 插件集市审核台：插件审核、上线下架、用户角色与封禁、审计日志。">
 <meta name="theme-color" content="#0d1117">
-<meta name="color-scheme" content="dark">
+<meta name="color-scheme" content="dark light">
 <meta name="robots" content="noindex,nofollow">
 <link rel="icon" type="image/svg+xml" href="/assets/logo.svg">
-<link rel="stylesheet" href="../assets/pm.css">
+<script src="../../assets/theme-init.js"></script>
+<link rel="stylesheet" href="../assets/pm.css?v=52">
 </head>
 <body>
 <header class="pm-top">
@@ -19,7 +20,14 @@
       <a href="/PM/">← 插件集市</a>
       <a href="/PM/#dev">开发者中心</a>
     </nav>
-    <div id="authArea" class="pm-autharea"><span class="pm-skel pm-skel-pill" aria-hidden="true"></span></div>
+    <div class="pm-top-tools">
+      <div class="theme-switch pm-theme-switch" role="group" aria-label="主题">
+        <button type="button" data-theme-set="light" title="浅色" aria-label="浅色主题" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button>
+        <button type="button" data-theme-set="dark" title="深色" aria-label="深色主题" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+        <button type="button" data-theme-set="system" title="跟随系统" aria-label="跟随系统主题" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></button>
+      </div>
+      <div id="authArea" class="pm-autharea"><span class="pm-skel pm-skel-pill" aria-hidden="true"></span></div>
+    </div>
   </div>
 </header>
 
@@ -101,6 +109,6 @@
   </div>
 </footer>
 
-<script type="module" src="../assets/admin.js"></script>
+<script type="module" src="../assets/admin.js?v=52"></script>
 </body>
 </html>

@@ -1,6 +1,74 @@
-/* VaIMod 官网共享脚本（v50）：滚动显现 / 顶部导航状态 / 页脚年份 / 复制按钮 */
+/* VaIMod 官网共享脚本（v52）：主题切换 / 滚动显现 / 顶部导航状态 / 页脚年份 / 复制按钮 */
 (function () {
   'use strict';
+
+  // ---------- 主题：浅色 / 深色 / 跟随系统 ----------
+  var THEME_KEY = 'vaimod-theme';
+  var media = null;
+  try {
+    media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
+  } catch (e) {
+    media = null;
+  }
+
+  function readPref() {
+    var saved = 'system';
+    try {
+      saved = localStorage.getItem(THEME_KEY) || 'system';
+    } catch (e) {
+      saved = 'system';
+    }
+    return saved === 'light' || saved === 'dark' ? saved : 'system';
+  }
+
+  function resolveTheme(pref) {
+    if (pref === 'light' || pref === 'dark') return pref;
+    return media && media.matches ? 'light' : 'dark';
+  }
+
+  function paintTheme(pref, persist) {
+    var theme = resolveTheme(pref);
+    var root = document.documentElement;
+    root.setAttribute('data-theme', theme);
+    root.setAttribute('data-theme-pref', pref);
+    if (persist) {
+      try {
+        localStorage.setItem(THEME_KEY, pref);
+      } catch (e) {
+        /* ignore */
+      }
+    }
+    var metas = document.querySelectorAll('meta[name="theme-color"]');
+    for (var i = 0; i < metas.length; i++) {
+      metas[i].setAttribute('content', theme === 'light' ? '#f6f8fa' : '#0d1117');
+    }
+    var btns = document.querySelectorAll('[data-theme-set]');
+    for (var j = 0; j < btns.length; j++) {
+      btns[j].setAttribute('aria-pressed', String(btns[j].getAttribute('data-theme-set') === pref));
+    }
+    try {
+      window.dispatchEvent(new CustomEvent('vaimod:themechange', { detail: { theme: theme, pref: pref } }));
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
+  paintTheme(readPref(), false);
+
+  var switches = document.querySelectorAll('[data-theme-set]');
+  for (var k = 0; k < switches.length; k++) {
+    switches[k].addEventListener('click', function (ev) {
+      var btn = ev.currentTarget;
+      paintTheme(btn.getAttribute('data-theme-set') || 'system', true);
+    });
+  }
+  if (media) {
+    var onSystemChange = function () {
+      if (readPref() === 'system') paintTheme('system', false);
+    };
+    if (media.addEventListener) media.addEventListener('change', onSystemChange);
+    else if (media.addListener) media.addListener(onSystemChange);
+  }
 
   // 页脚年份
   var yr = document.getElementById('yr');
@@ -75,7 +143,7 @@
         var old = btn.getAttribute('data-label') || btn.textContent;
         btn.setAttribute('data-label', old);
         btn.classList.add('copied');
-        btn.textContent = '已复制 ✓';
+        btn.textContent = '已复制';
         clearTimeout(btn.__copyTimer);
         btn.__copyTimer = setTimeout(function () {
           btn.classList.remove('copied');
@@ -83,7 +151,7 @@
         }, 1600);
       })
       .catch(function () {
-        /* 复制被浏览器拒绝时静默失败，地址本身可手动选中 */
+        /* 复制被浏览器拒绝时保持原文案，地址本身可手动选中 */
       });
   });
 })();
