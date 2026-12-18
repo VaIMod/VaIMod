@@ -7,7 +7,7 @@
 - **VaIMod**：ccw.site（Gandi / CCW Scratch 平台）的用户脚本增强与防护工具。
 - 技术栈：TypeScript + Svelte 5 + Vite 6（vite-plugin-monkey），产物为 userscript。
 - 构建管线：`vite build` → javascript-obfuscator 五层混淆 → XOR(随机32B密钥)+GZIP 自解包加载器。
-- 发布：GitHub Actions（Build & Deploy）→ GitHub Pages `https://vaimod.github.io/VaIMod/VaIMod.user.js`。
+- 发布：GitHub Actions（Build & Deploy）→ Cloudflare Pages 主源 `https://vaimod.pages.dev/VaIMod.user.js` + GitHub Pages 镜像 `https://vaimod.github.io/VaIMod/VaIMod.user.js`（Cloudflare Pages 直传需仓库 secrets `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID`，未配置时自动跳过）。
 - 版本：deploy 计数制，当前 **v44**。`src/version.ts` 由 `scripts/deploy.mjs` 自动生成，**勿手改**。
 - 仓库本地路径：`D:\Desktop\文件\VaIMod`（2026-11 从 `D:\Desktop\VaIMod` 迁移）。远端 `VaIMod/VaIMod` main。
 - 提交身份：`git -c user.name=Maxkore-Geek -c user.email=Maxkore-Geek@users.noreply.github.com`；不改仓库全局 user.name。

@@ -12,9 +12,10 @@
   --danger:#f85149;
   --hair:#1c242e;       /* legacy 变量名：弱边线 */
   --hair-strong:#232b36;/* legacy 变量名：强边线 */
-  --disp:'Inter','Noto Sans SC',system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;
-  --body:'Inter','Noto Sans SC',system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;
-  --mono:'JetBrains Mono',ui-monospace,Consolas,monospace;
+  /* v49：字体走本地/系统栈，零第三方请求（去掉 Google Fonts 后首屏不再被阻塞） */
+  --disp:'Inter','Segoe UI Variable Display','Segoe UI',system-ui,-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans SC',sans-serif;
+  --body:'Inter','Segoe UI Variable Text','Segoe UI',system-ui,-apple-system,'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans SC',sans-serif;
+  --mono:'JetBrains Mono','Cascadia Code','Cascadia Mono',ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace;
   --ease:cubic-bezier(.22,1,.36,1);
 }
 *{margin:0;padding:0;box-sizing:border-box}
@@ -275,4 +276,14 @@ footer .flinks{display:flex;gap:22px;flex-wrap:wrap}
   .rv{opacity:1;transform:none;transition:none}
   html{scroll-behavior:auto}
   .card:hover,.stat:hover,.btn:hover{transform:none}
+}
+
+
+/* ---------- v49 交互可达性 & 排版细节 ---------- */
+:where(a,button,[tabindex]):focus-visible{outline:2px solid var(--amber);outline-offset:3px;border-radius:8px}
+.page-hero h1,.sec-head h2{text-wrap:balance}
+.lede,.sub,.card p,.layer p{text-wrap:pretty}
+body{-webkit-tap-highlight-color:transparent}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important}
 }

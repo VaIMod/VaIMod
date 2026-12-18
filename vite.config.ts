@@ -1,3 +1,5 @@
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { defineConfig } from 'vite';
 import monkey from 'vite-plugin-monkey';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
@@ -29,7 +31,7 @@ if (debugBuild) {
 // 更新源：默认指向 GitHub Pages（发布产物的正确归宿；CI 也注入同名变量）。
 // 需要指向本地安装服务（scripts/serve.mjs）时用 GITHUB_PAGES_URL=http://127.0.0.1:8899/ 覆盖。
 // 注意：Tampermonkey 只在 @version 递增时才应用更新，版本固定时需手动重装。
-const updateBase = process.env.GITHUB_PAGES_URL ?? 'https://VaIMod.github.io/VaIMod/';
+const updateBase = process.env.GITHUB_PAGES_URL ?? 'https://vaimod.pages.dev/';
 const updateMeta = {
   downloadURL: `${updateBase}VaIMod.user.js`,
   updateURL: `${updateBase}VaIMod.user.js`,
@@ -112,6 +114,34 @@ function svelteGlobalIsolation() {
   };
 }
 
+// v49 官网元信息注入：public/ 原样拷贝进 dist，构建结束时把 HTML 里的
+// `__VAIMOD_VERSION__` 占位替换成实际脚本版本（与 @version 一致，首页不再写死旧版本）。
+function vaimodSiteVersion() {
+  let outDir = 'dist';
+  return {
+    name: 'vaimod-site-version',
+    apply: 'build' as const,
+    enforce: 'post' as const,
+    configResolved(config: { build: { outDir: string } }) {
+      outDir = config.build.outDir;
+    },
+    closeBundle() {
+      try {
+        const dir = path.isAbsolute(outDir) ? outDir : path.resolve(process.cwd(), outDir);
+        for (const f of readdirSync(dir)) {
+          if (!f.endsWith('.html')) continue;
+          const fp = path.join(dir, f);
+          const html = readFileSync(fp, 'utf8');
+          if (!html.includes('__VAIMOD_VERSION__')) continue;
+          writeFileSync(fp, html.replace(/__VAIMOD_VERSION__/g, scriptVersion), 'utf8');
+        }
+      } catch {
+        /* 静态站点注入失败不影响用户脚本产物 */
+      }
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
     svelte(),
@@ -138,6 +168,7 @@ export default defineConfig({
     }),
     ...(debugBuild ? [] : [obfuscateUserscript()]), // 混淆代码，调试构建跳过
     exactUserscriptHeader(), // 头部逐字固化（必须最后跑，覆盖 monkey 生成与混淆保留的头）
+    vaimodSiteVersion(), // 官网页版本号注入（dist/*.html）
   ],
   build: {
     minify: debugBuild ? false : 'esbuild',
