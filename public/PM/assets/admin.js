@@ -1,5 +1,4 @@
-// VaIMod 插件集市 · 审核台前端
-import { api, el, clear, fmtTime, fmtSize, roleLabel, statusLabel, toast, pluginLogoNode, pluginCoverNode } from './common.js';
+import { api, el, clear, fmtTime, fmtSize, roleLabel, statusLabel, toast, safeImage, pluginLogoNode, pluginCoverNode } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 $('yr').textContent = String(new Date().getFullYear());
@@ -37,7 +36,8 @@ function renderAuthArea() {
     return;
   }
   const av = el('span', { class: 'pm-userbtn' });
-  if (state.me.avatar) av.appendChild(el('img', { src: state.me.avatar, alt: '' }));
+  const avatarSrc = safeImage(state.me.avatar);
+  if (avatarSrc) av.appendChild(el('img', { src: avatarSrc, alt: '' }));
   else av.appendChild(el('span', { class: 'pm-avatar-fallback', text: (state.me.displayName || state.me.username).slice(0, 1) }));
   av.appendChild(el('span', { class: 'pm-userbtn-name', text: state.me.displayName || state.me.username }));
   av.appendChild(el('span', { class: 'pm-rolebadge', text: roleLabel(state.me.role) }));
@@ -66,7 +66,6 @@ function gate(title, desc, linkText, linkHref) {
   $('adminApp').hidden = true;
 }
 
-// ---------------- 概览 ----------------
 async function loadOverview() {
   try {
     const data = await api('/admin/overview');
@@ -87,7 +86,6 @@ async function loadOverview() {
   }
 }
 
-// ---------------- 插件列表 / 审核 ----------------
 async function loadPlugins() {
   const box = $('adminPluginList');
   skeletonRows(box, 5);
@@ -176,7 +174,7 @@ async function openReview(id) {
       scanBox.appendChild(el('p', { class: 'pm-error', text: `高危（提交时已拦截）：${scan.critical.join('；')}` }));
       box.appendChild(scanBox);
     } else {
-      scanBox.appendChild(el('p', { class: 'pm-hint', text: '未命中高危规则（eval / new Function / document.cookie / 动态 import 等）。' }));
+      scanBox.appendChild(el('p', { class: 'pm-hint', text: '未命中高危规则。' }));
       if (scan.warnings && scan.warnings.length) {
         scanBox.appendChild(el('p', { class: 'pm-reject', text: `需人工核对：${scan.warnings.join('；')}` }));
       } else {
@@ -231,7 +229,6 @@ $('reviewDialog').addEventListener('click', (e) => {
   if (e.target === $('reviewDialog')) $('reviewDialog').close();
 });
 
-// ---------------- 用户 ----------------
 async function loadUsers() {
   const box = $('userList');
   skeletonRows(box, 5);
@@ -261,7 +258,8 @@ function renderUsers() {
     const head = el('div', { class: 'pm-mini-head' });
     const left = el('div', { class: 'pm-userrow' });
     const av = el('span', { class: 'pm-avatar', style: 'width:32px;height:32px' });
-    if (u.avatar) av.appendChild(el('img', { src: u.avatar, alt: '' }));
+    const uAvatar = safeImage(u.avatar);
+    if (uAvatar) av.appendChild(el('img', { src: uAvatar, alt: '' }));
     else av.textContent = (u.displayName || u.username).slice(0, 1).toUpperCase();
     left.append(av, el('strong', { text: `${u.displayName || u.username}` }), el('span', { class: 'pm-hint', text: `@${u.username} · ${u.email}` }));
     head.append(left, el('span', { class: `pm-badge pm-badge-role-${u.role}`, text: roleLabel(u.role) }));
@@ -333,7 +331,6 @@ function renderUsers() {
   }
 }
 
-// ---------------- 审计日志 ----------------
 async function loadAudit() {
   const box = $('auditList');
   skeletonRows(box, 5);
@@ -357,7 +354,6 @@ async function loadAudit() {
   }
 }
 
-// ---------------- 交互绑定 ----------------
 document.querySelectorAll('.pm-actab').forEach((b) => {
   b.addEventListener('click', () => {
     state.tab = b.dataset.actab;
@@ -400,7 +396,7 @@ async function init() {
     state.me = meData.user || null;
     renderAuthArea();
     if (!state.me) {
-      gate('需要管理员登录', '审核台仅对管理员开放。请先使用管理员账号登录插件集市。', '去登录 →', '/PM/#login');
+      gate('需要管理员登录', '审核台仅对管理员开放，请先使用管理员账号登录。', '去登录', '/PM/#login');
       return;
     }
     if ((ROLE_RANK[state.me.role] || 0) < ROLE_RANK.admin) {

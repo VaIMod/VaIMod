@@ -15,6 +15,35 @@ export const SECURITY_HEADERS = {
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
 };
 
+const USERSCRIPT_ORIGINS = new Set([
+  'https://www.ccw.site',
+  'https://ccw.site',
+  'http://127.0.0.1:8765',
+  'http://localhost:8765',
+]);
+
+export function isUserScriptOrigin(origin) {
+  return !!origin && USERSCRIPT_ORIGINS.has(origin);
+}
+
+export function getBearerToken(request) {
+  const raw = request.headers.get('Authorization') || '';
+  const m = /^Bearer\s+([A-Za-z0-9._~+/=-]{20,200})$/i.exec(raw.trim());
+  return m ? m[1] : '';
+}
+
+export function corsHeadersFor(request) {
+  const origin = request.headers.get('Origin') || '';
+  if (!isUserScriptOrigin(origin)) return null;
+  return {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Methods': 'GET, POST, PATCH, PUT, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-PM-Client, If-None-Match',
+    'Access-Control-Max-Age': '600',
+    Vary: 'Origin',
+  };
+}
+
 export function json(data, status = 200, extra = {}) {
   const headers = new Headers({
     'Content-Type': 'application/json; charset=utf-8',
@@ -93,7 +122,7 @@ export async function readJson(request, maxBytes = 400_000) {
   return data;
 }
 
-/** 修改类请求的同源/客户端标记校验（配合 SameSite Cookie 防 CSRF） */
+/** 网页修改类请求的来源校验（同源 + 客户端标记，配合 SameSite Cookie 防 CSRF） */
 export function assertSameSite(request, url) {
   if ((request.headers.get('X-PM-Client') || '') !== 'web') {
     throw new ApiError(403, '缺少客户端标记', 'CSRF_GUARD');
@@ -109,6 +138,15 @@ export function assertSameSite(request, url) {
     if (o.protocol !== url.protocol || o.host !== url.host) {
       throw new ApiError(403, '跨站请求被拒绝', 'BAD_ORIGIN');
     }
+  }
+}
+
+export function assertUserScript(request) {
+  if ((request.headers.get('X-PM-Client') || '') !== 'userscript') {
+    throw new ApiError(403, '仅限 VaIMod 客户端调用', 'CLIENT_ONLY');
+  }
+  if (!isUserScriptOrigin(request.headers.get('Origin'))) {
+    throw new ApiError(403, '来源不受信任', 'BAD_ORIGIN');
   }
 }
 

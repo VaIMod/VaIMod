@@ -5,7 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>VaIMod — ccw.site 的变量与云数据面板</title>
 <meta name="description" content="VaIMod 是一个装进浏览器的 ccw.site 面板：直接读写变量和云数据，支持还原点、插件和多项防护。脚本在 document-start 注入，通过多个通道获取 VM。">
-<!-- VaIMod 官网元信息（v49）：主题色 / 社交卡片 / 规范地址。字体走本地系统栈，零第三方请求 -->
 <meta name="theme-color" content="#0d1117">
 <meta name="color-scheme" content="dark light">
 <link rel="canonical" href="https://vaimod.pages.dev/">
@@ -19,7 +18,7 @@
 <meta name="twitter:title" content="VaIMod — ccw.site 的变量与云数据面板">
 <meta name="twitter:description" content="VaIMod 是一个装进浏览器的 ccw.site 面板：直接读写变量和云数据，支持还原点、插件和多项防护。脚本在 document-start 注入，通过多个通道获取 VM。">
 <script src="./assets/theme-init.js"></script>
-<link rel="stylesheet" href="./assets/site.css?v=52">
+<link rel="stylesheet" href="./assets/site.css?v=53">
 <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
 </head>
 <body>
@@ -47,7 +46,6 @@
   </div>
 </header>
 
-<!-- ================= HERO ================= -->
 <div class="hero glow" style="padding:clamp(64px,11vh,140px) 0 clamp(48px,8vh,96px)">
   <svg class="hero-logo rv" viewBox="0 0 32 32" aria-hidden="true" style="width:clamp(52px,6vw,68px);height:auto;margin-bottom:30px;display:block">
     <defs>
@@ -82,7 +80,6 @@
   </div>
 </div>
 
-<!-- ================= 统计带 ================= -->
 <div class="stats rv" style="margin-bottom:clamp(56px,9vh,110px)">
   <div class="stat"><div class="n">08</div><div class="l">VM 获取通道（评分制）</div></div>
   <div class="stat"><div class="n">11</div><div class="l">纵深防御层</div></div>
@@ -90,7 +87,6 @@
   <div class="stat"><div class="n">3s</div><div class="l">VM 看门狗检查周期</div></div>
 </div>
 
-<!-- ================= 01 运行流程总览 ================= -->
 <section>
   <div class="sec-head rv">
     <span class="no">01</span>
@@ -103,7 +99,6 @@
   </p>
   <figure class="board rv">
     <svg viewBox="0 0 1040 190" role="img" aria-label="启动链流程图">
-      <!-- 阶段框 -->
       <g font-size="12">
         <rect class="bd-box" x="10" y="52" width="120" height="56" rx="2"/>
         <text class="bd-amber" x="70" y="76" text-anchor="middle">document-start</text>
@@ -133,7 +128,6 @@
         <text class="bd-dim" x="958" y="76" text-anchor="middle">页面加载</text>
         <text class="bd-faint" x="958" y="95" text-anchor="middle" font-size="10">正常加载</text>
 
-        <!-- 连接箭头 -->
         <g class="bd-flow" stroke-width="1.4">
           <line x1="130" y1="80" x2="152" y2="80"/><line x1="278" y1="80" x2="300" y2="80"/>
           <line x1="426" y1="80" x2="448" y2="80"/><line x1="574" y1="80" x2="596" y2="80"/>
@@ -144,7 +138,6 @@
           <path d="M596 76 l8 4 -8 4z"/><path d="M744 76 l8 4 -8 4z"/><path d="M892 76 l8 4 -8 4z"/>
         </g>
       </g>
-      <!-- 时间轴标注 -->
       <g font-size="10">
         <text class="bd-faint" x="70" y="140" text-anchor="middle">t = 0ms</text>
         <text class="bd-faint" x="514" y="140" text-anchor="middle">t ≈ 页面脚本之前</text>
@@ -160,7 +153,6 @@
   </div>
 </section>
 
-<!-- ================= 02 安全体系总览 ================= -->
 <section>
   <div class="sec-head rv">
     <span class="no">02</span>
@@ -217,7 +209,6 @@
   </div>
 </section>
 
-<!-- ================= 03 特性总览 ================= -->
 <section>
   <div class="sec-head rv">
     <span class="no">03</span>
@@ -247,7 +238,7 @@
     </div>
     <div class="layer rv">
       <h4>多面板</h4>
-      <p>工具页有 SB3 工具箱，飞书页可直接打开文档和图床，系统页集中放还原点和诊断；拖拽用 rAF 合帧，不会引起页面重排。</p>
+      <p>默认只启用「变量」和「云数据」两个标签页；飞书、插件集市和插件页在设置里按需开启。拖拽用 rAF 合帧，不会引起页面重排。</p>
     </div>
   </div>
   <div class="cta rv" style="margin-top:clamp(32px,5vh,52px)">
@@ -255,7 +246,6 @@
   </div>
 </section>
 
-<!-- ================= 04 VM 钩子概览 ================= -->
 <section>
   <div class="sec-head rv">
     <span class="no">04</span>
@@ -268,7 +258,6 @@
   <figure class="board rv">
     <svg viewBox="0 0 1040 300" role="img" aria-label="VM 通道评分示意">
       <g font-size="12">
-        <!-- 通道条：得分条形 -->
         <text class="bd-dim" x="10" y="28" font-size="13">CHANNEL RANKING · 动态示例（fiber 主导环境）</text>
 
         <text class="bd-amber" x="10" y="70">redux store</text>
@@ -314,7 +303,6 @@
   </div>
 </section>
 
-<!-- ================= 05 页面导航 ================= -->
 <section>
   <div class="sec-head rv">
     <span class="no">05</span>
@@ -329,7 +317,7 @@
     </a>
     <a class="card" href="./features.html">
       <span class="cno">02</span><h3>特性详解</h3>
-      <p>变量面板、云数据、还原点、插件、配置包、多面板六项功能。</p>
+      <p>变量面板、云数据、还原点、插件、配置包、标签页管理六项功能。</p>
       <span class="go">→</span>
     </a>
     <a class="card" href="./vm.html">
@@ -373,6 +361,6 @@
 
 </div>
 
-<script src="./assets/site.js?v=52" defer></script>
+<script src="./assets/site.js?v=53" defer></script>
 </body>
 </html>

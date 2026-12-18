@@ -5,7 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>安装 — VaIMod</title>
 <meta name="description" content="安装 VaIMod：在 Tampermonkey 中导入脚本，打开 ccw.site 即可，内置自动更新。">
-<!-- VaIMod 官网元信息（v50）：主题色 / 社交卡片 / 规范地址。字体走本地系统栈，零第三方请求 -->
 <meta name="theme-color" content="#0d1117">
 <meta name="color-scheme" content="dark light">
 <link rel="canonical" href="https://vaimod.pages.dev/install">
@@ -19,7 +18,7 @@
 <meta name="twitter:title" content="安装 — VaIMod">
 <meta name="twitter:description" content="安装 VaIMod：在 Tampermonkey 中导入脚本，打开 ccw.site 即可，内置自动更新。">
 <script src="./assets/theme-init.js"></script>
-<link rel="stylesheet" href="./assets/site.css?v=52">
+<link rel="stylesheet" href="./assets/site.css?v=53">
 <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
 </head>
 <body>
@@ -47,7 +46,6 @@
   </div>
 </header>
 
-<!-- ============ HERO + 安装 Dock ============ -->
 <div class="page-hero">
   <div class="kicker rv">PAGE 05 · SETUP</div>
   <h1 class="rv rv-d1">安装 <span class="grad">VaIMod</span></h1>
@@ -65,7 +63,7 @@
       <button class="copybtn" type="button" data-copy="#install-url" aria-label="复制安装地址">复制</button>
     </div>
     <div class="dock-actions">
-      <a class="btn btn-primary" href="./VaIMod.user.js">一键安装 VaIMod <span class="arr">↓</span></a>
+      <a class="btn btn-primary" href="./VaIMod.user.js">安装 VaIMod <span class="arr">↓</span></a>
       <a class="btn btn-ghost" href="https://github.com/VaIMod/VaIMod/releases">GitHub Releases <span class="arr">↗</span></a>
     </div>
     <div class="dock-meta">
@@ -77,7 +75,6 @@
   </div>
 </div>
 
-<!-- ============ 三步 ============ -->
 <section>
   <div class="sec-head rv"><span class="no">01</span><h2>三步装好</h2><span class="hint">三步</span></div>
   <div class="steps rv">
@@ -91,21 +88,20 @@
     <div class="stepcard">
       <span class="big" aria-hidden="true">2</span>
       <div class="sn">STEP 02</div>
-      <h3>点「一键安装」</h3>
+      <h3>点「安装 VaIMod」</h3>
       <p>点上方按钮，或复制 URL 粘进 Tampermonkey 新建脚本页，确认 @version 后安装。</p>
-      <div class="stab"><span>.user.js</span><b>一键直装</b></div>
+      <div class="stab"><span>.user.js</span><b>直接安装</b></div>
     </div>
     <div class="stepcard">
       <span class="big" aria-hidden="true">3</span>
       <div class="sn">STEP 03</div>
       <h3>打开 ccw.site</h3>
-      <p>打开任意作品页，面板会自动挂载，变量、云数据、还原点都可以直接使用。</p>
+      <p>打开任意作品页，面板会自动挂载。首次使用需要在面板里点「浏览器登录」，用 VaIMod 账号确认授权，之后自动保持登录。</p>
       <div class="stab"><span>document-start</span><b>即开即用</b></div>
     </div>
   </div>
 </section>
 
-<!-- ============ 两种安装方式 ============ -->
 <section>
   <div class="sec-head rv"><span class="no">02</span><h2>两种安装方式</h2><span class="hint">自动 / 手动</span></div>
   <div class="ways rv">
@@ -141,7 +137,6 @@
   </div>
 </section>
 
-<!-- ============ FAQ ============ -->
 <section>
   <div class="sec-head rv"><span class="no">03</span><h2>常见问题</h2><span class="hint">常见问题</span></div>
   <div class="faq rv">
@@ -158,6 +153,12 @@
       </div>
     </details>
     <details>
+      <summary>需要登录吗？<span class="ic" aria-hidden="true"></span></summary>
+      <div class="faq-body">
+        <p>需要。VaIMod 使用插件集市账号（与开发者账号通用）。首次打开面板时点「浏览器登录」，在打开的页面里确认授权即可，之后自动保持登录；未登录时面板只显示登录页。</p>
+      </div>
+    </details>
+    <details>
       <summary>为什么装完面板没出现？<span class="ic" aria-hidden="true"></span></summary>
       <div class="faq-body">
         <p>脚本在 <code>document-start</code> 注入，面板等待 VM 就绪后挂载。确认 Tampermonkey 已启用、脚本为最新版本（见首页版本号），刷新作品页即可。如果站点在脚本注入前就完成了全部初始化（极少见），userscript 无法再介入。</p>
@@ -166,7 +167,7 @@
     <details>
       <summary>如何更新 / 卸载？<span class="ic" aria-hidden="true"></span></summary>
       <div class="faq-body">
-        <p>更新全自动（updateURL 内置）；卸载在 Tampermonkey 管理面板删除脚本即可，本地数据可在面板「系统」页清除。</p>
+        <p>更新全自动（updateURL 内置）；卸载在 Tampermonkey 管理面板删除脚本即可，本地数据保存在浏览器站点存储中，清除该站点的本地存储即可重置。</p>
       </div>
     </details>
     <details>
@@ -184,7 +185,6 @@
   </div>
 </section>
 
-<!-- ============ 继续阅读 ============ -->
 <section>
   <div class="sec-head rv"><span class="no">→</span><h2>继续阅读</h2><span class="hint">NEXT</span></div>
   <div class="cards rv">
@@ -212,6 +212,6 @@
 
 </div>
 
-<script src="./assets/site.js?v=52" defer></script>
+<script src="./assets/site.js?v=53" defer></script>
 </body>
 </html>

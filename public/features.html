@@ -4,22 +4,21 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>特性详解 — VaIMod</title>
-<meta name="description" content="VaIMod 六项功能说明：变量面板、云数据读写、还原点、插件、配置包和多面板。">
-<!-- VaIMod 官网元信息（v49）：主题色 / 社交卡片 / 规范地址。字体走本地系统栈，零第三方请求 -->
+<meta name="description" content="VaIMod 六项功能说明：变量面板、云数据读写、还原点、插件、配置包与标签页管理。">
 <meta name="theme-color" content="#0d1117">
 <meta name="color-scheme" content="dark light">
 <link rel="canonical" href="https://vaimod.pages.dev/features">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="VaIMod">
 <meta property="og:title" content="特性详解 — VaIMod">
-<meta property="og:description" content="VaIMod 六项功能说明：变量面板、云数据读写、还原点、插件、配置包和多面板。">
+<meta property="og:description" content="VaIMod 六项功能说明：变量面板、云数据读写、还原点、插件、配置包与标签页管理。">
 <meta property="og:url" content="https://vaimod.pages.dev/features">
 <meta property="og:locale" content="zh_CN">
 <meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="特性详解 — VaIMod">
-<meta name="twitter:description" content="VaIMod 六项功能说明：变量面板、云数据读写、还原点、插件、配置包和多面板。">
+<meta name="twitter:description" content="VaIMod 六项功能说明：变量面板、云数据读写、还原点、插件、配置包与标签页管理。">
 <script src="./assets/theme-init.js"></script>
-<link rel="stylesheet" href="./assets/site.css?v=52">
+<link rel="stylesheet" href="./assets/site.css?v=53">
 <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
 </head>
 <body>
@@ -51,12 +50,11 @@
   <div class="kicker rv">PAGE 02 · FEATURES</div>
   <h1 class="rv rv-d1">特性详解</h1>
   <p class="sub rv rv-d2">
-    <strong>变量、云数据、还原点、插件、配置包、多面板</strong>。
+    <strong>变量、云数据、还原点、插件、配置包、标签页管理</strong>。
     所有面板共用同一个 closed shadow 宿主和同一套安全机制。
   </p>
 </div>
 
-<!-- ============ 01 变量面板 ============ -->
 <section>
   <div class="sec-head rv"><span class="no">01</span><h2>变量面板</h2><span class="hint">读写与锁定</span></div>
   <div class="feat rv">
@@ -115,7 +113,6 @@
   </figure>
 </section>
 
-<!-- ============ 02 云数据 ============ -->
 <section>
   <div class="sec-head rv"><span class="no">02</span><h2>云数据</h2><span class="hint">project / user</span></div>
   <div class="feat rv">
@@ -167,7 +164,6 @@
   </figure>
 </section>
 
-<!-- ============ 03 还原点 ============ -->
 <section>
   <div class="sec-head rv"><span class="no">03</span><h2>还原点</h2><span class="hint">快照</span></div>
   <div class="feat rv">
@@ -214,7 +210,6 @@
   </figure>
 </section>
 
-<!-- ============ 04 插件体系 ============ -->
 <section>
   <div class="sec-head rv"><span class="no">04</span><h2>插件体系</h2><span class="hint">导入与校验</span></div>
   <div class="feat rv">
@@ -277,7 +272,6 @@
   </figure>
 </section>
 
-<!-- ============ 05 配置包 ============ -->
 <section>
   <div class="sec-head rv"><span class="no">05</span><h2>配置包</h2><span class="hint">合并</span></div>
   <div class="feat rv">
@@ -298,27 +292,25 @@
   </div>
 </section>
 
-<!-- ============ 06 多面板 ============ -->
 <section>
-  <div class="sec-head rv"><span class="no">06</span><h2>多面板</h2><span class="hint">多面板</span></div>
+  <div class="sec-head rv"><span class="no">06</span><h2>标签页与面板</h2><span class="hint">按需开启</span></div>
   <div class="feat rv">
     <div>
       <h3>多个面板</h3>
       <div class="tagline">共用拖拽与布局</div>
       <div class="specs">
         <span class="spec">rAF 合帧拖拽</span>
-        <span class="spec">宽度自适应 · 永不振荡</span>
-        <span class="spec">默认面板：变量 + 云数据</span>
+        <span class="spec">宽度自适应</span>
+        <span class="spec">默认标签页：变量 + 云数据</span>
       </div>
     </div>
     <div class="desc">
-      <p>工具页内置 SB3 工具箱，飞书页可以直接打开文档和图床，系统页集中放置还原点、回收站和运行诊断。
-      所有面板共用同一套拖拽、宽度自适应和动画逻辑，拖动时不会引起页面重排。</p>
+      <p>默认只启用「变量」和「云数据」两个标签页，飞书、插件集市以及各插件的标签页都在设置里手动开启。
+      插件的界面挂在同一个面板宿主里，共用拖拽、宽度自适应和动画逻辑。</p>
     </div>
   </div>
 </section>
 
-<!-- ============ 继续阅读 ============ -->
 <section>
   <div class="sec-head rv"><span class="no">→</span><h2>继续阅读</h2></div>
   <div class="cards rv">
@@ -346,6 +338,6 @@
 
 </div>
 
-<script src="./assets/site.js?v=52" defer></script>
+<script src="./assets/site.js?v=53" defer></script>
 </body>
 </html>

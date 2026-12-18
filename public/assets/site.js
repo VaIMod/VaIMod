@@ -1,8 +1,6 @@
-/* VaIMod 官网共享脚本（v52）：主题切换 / 滚动显现 / 顶部导航状态 / 页脚年份 / 复制按钮 */
 (function () {
   'use strict';
 
-  // ---------- 主题：浅色 / 深色 / 跟随系统 ----------
   var THEME_KEY = 'vaimod-theme';
   var media = null;
   try {
@@ -35,8 +33,7 @@
       try {
         localStorage.setItem(THEME_KEY, pref);
       } catch (e) {
-        /* ignore */
-      }
+              }
     }
     var metas = document.querySelectorAll('meta[name="theme-color"]');
     for (var i = 0; i < metas.length; i++) {
@@ -49,8 +46,7 @@
     try {
       window.dispatchEvent(new CustomEvent('vaimod:themechange', { detail: { theme: theme, pref: pref } }));
     } catch (e) {
-      /* ignore */
-    }
+          }
   }
 
   paintTheme(readPref(), false);
@@ -70,11 +66,9 @@
     else if (media.addListener) media.addListener(onSystemChange);
   }
 
-  // 页脚年份
   var yr = document.getElementById('yr');
   if (yr) yr.textContent = '© ' + new Date().getFullYear() + ' · MAXKORE@GITHUB';
 
-  // 顶部导航滚动状态
   var header = document.querySelector('header.top');
   if (header) {
     var onScroll = function () {
@@ -84,7 +78,6 @@
     window.addEventListener('scroll', onScroll, { passive: true });
   }
 
-  // 滚动显现
   var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   var els = document.querySelectorAll('.rv');
   if (reduced || !('IntersectionObserver' in window)) {
@@ -104,7 +97,6 @@
     for (var j = 0; j < els.length; j++) io.observe(els[j]);
   }
 
-  // 复制文本（优先 Clipboard API，失败回退 execCommand）
   function copyText(text) {
     if (navigator.clipboard && window.isSecureContext) {
       return navigator.clipboard.writeText(text);
@@ -151,7 +143,6 @@
         }, 1600);
       })
       .catch(function () {
-        /* 复制被浏览器拒绝时保持原文案，地址本身可手动选中 */
-      });
+              });
   });
 })();

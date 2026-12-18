@@ -5,7 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>运行流程 — VaIMod</title>
 <meta name="description" content="VaIMod 的运行流程：document-start 启动顺序、VM 捕获时机、面板挂载和常驻检查。">
-<!-- VaIMod 官网元信息（v49）：主题色 / 社交卡片 / 规范地址。字体走本地系统栈，零第三方请求 -->
 <meta name="theme-color" content="#0d1117">
 <meta name="color-scheme" content="dark light">
 <link rel="canonical" href="https://vaimod.pages.dev/flow">
@@ -19,7 +18,7 @@
 <meta name="twitter:title" content="运行流程 — VaIMod">
 <meta name="twitter:description" content="VaIMod 的运行流程：document-start 启动顺序、VM 捕获时机、面板挂载和常驻检查。">
 <script src="./assets/theme-init.js"></script>
-<link rel="stylesheet" href="./assets/site.css?v=52">
+<link rel="stylesheet" href="./assets/site.css?v=53">
 <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
 </head>
 <body>
@@ -56,7 +55,6 @@
   </p>
 </div>
 
-<!-- ============ 启动链全景 ============ -->
 <section>
   <div class="sec-head rv">
     <span class="no">01</span>
@@ -66,17 +64,14 @@
   <figure class="board rv">
     <svg viewBox="0 0 1040 560" role="img" aria-label="启动链时序图">
       <g font-size="12">
-        <!-- 时间轴 -->
         <line class="bd-line" x1="60" y1="30" x2="60" y2="530" stroke-dasharray="3 5"/>
         <text class="bd-faint" x="30" y="36" font-size="10" transform="rotate(-90 30 36)">TIME →</text>
 
-        <!-- S1 document-start -->
         <rect class="bd-box" x="90" y="20" width="930" height="56" rx="2"/>
         <text class="bd-amber" x="110" y="44" font-size="13">① document-start 注入</text>
         <text class="bd-faint" x="110" y="64" font-size="11">userscript 抢在页面任何脚本之前执行 · Tampermonkey run-at</text>
         <circle class="bd-amber" cx="60" cy="48" r="4"/>
 
-        <!-- S2 前哨 -->
         <rect class="bd-box-amber" x="90" y="92" width="450" height="56" rx="2"/>
         <text class="bd-amber" x="110" y="116" font-size="13">② SecureGuard 前哨</text>
         <text class="bd-faint" x="110" y="136" font-size="11">清理全局对象 · 启用变量名保护</text>
@@ -87,32 +82,27 @@
         <text class="bd-faint" x="590" y="136" font-size="11">extensions.register + extensionManager 两处检查</text>
         <circle class="bd-amber" cx="60" cy="120" r="4" opacity="0"/>
 
-        <!-- S3 反检测 -->
         <rect class="bd-box" x="90" y="164" width="930" height="56" rx="2"/>
         <text class="bd-ink" x="110" y="188" font-size="13">④ 反检测钩子就位（vm-antidetect · 七组 ＋ cspGuard 封锁对抗）</text>
         <text class="bd-faint" x="110" y="208" font-size="11">GPU / Canvas / 音频 / navigator / screen / 时区 / 行为 —— 条件式伪装；CSP meta 注入全链路拦截（8 路）</text>
         <circle class="bd-amber" cx="60" cy="192" r="4"/>
 
-        <!-- S4 VM 捕获 -->
         <rect class="bd-box-amber" x="90" y="236" width="930" height="72" rx="2"/>
         <text class="bd-amber" x="110" y="260" font-size="13">⑤ VM 八路捕获开始（1500ms 发现预算）</text>
         <text class="bd-faint" x="110" y="280" font-size="11">redux store → react fiber → 三全局键 → Eureka → iframe → 全局扫描，按评分制逐个尝试</text>
         <text class="bd-faint" x="110" y="298" font-size="11">另外两路事件驱动通道同时等待：bind 劫持和 setter 赋值陷阱，通常比轮询更早拿到 VM</text>
         <circle class="bd-amber" cx="60" cy="272" r="4"/>
 
-        <!-- S5 面板挂载 -->
         <rect class="bd-box" x="90" y="324" width="930" height="56" rx="2"/>
         <text class="bd-ink" x="110" y="348" font-size="13">⑥ 面板挂载（bridge.connect 提前于 Svelte mount）</text>
         <text class="bd-faint" x="110" y="368" font-size="11">closed Shadow DOM 宿主 · 四通道注入（rAF / setTimeout / 事件 / 轮询）只赢一次</text>
         <circle class="bd-amber" cx="60" cy="352" r="4"/>
 
-        <!-- S6 常驻 -->
         <rect class="bd-box-ok" x="90" y="396" width="930" height="56" rx="2"/>
         <text class="bd-ok" x="110" y="420" font-size="13">⑦ 常驻检查启动</text>
         <text class="bd-faint" x="110" y="440" font-size="11">看门狗 3s 验活 · 蜜罐 8s 巡逻 · uiGuard 属性观察器 · Veil 动态面纱 · 洗白循环</text>
         <circle class="bd-ok" cx="60" cy="424" r="4"/>
 
-        <!-- S7 页面 -->
         <rect class="bd-box" x="90" y="468" width="930" height="56" rx="2"/>
         <text class="bd-dim" x="110" y="492" font-size="13">⑧ 页面脚本照常执行</text>
         <text class="bd-faint" x="110" y="512" font-size="11">站点脚本正常执行，面板不改变页面行为。</text>
@@ -123,7 +113,6 @@
   </figure>
 </section>
 
-<!-- ============ 运行态循环 ============ -->
 <section>
   <div class="sec-head rv">
     <span class="no">02</span>
@@ -136,12 +125,10 @@
   <figure class="board rv">
     <svg viewBox="0 0 1040 380" role="img" aria-label="运行态巡逻循环">
       <g font-size="12">
-        <!-- 中央 VM -->
         <rect class="bd-box-amber" x="420" y="150" width="200" height="70" rx="2"/>
         <text class="bd-amber" x="520" y="180" text-anchor="middle" font-size="14">bridge.rawVM</text>
         <text class="bd-faint" x="520" y="202" text-anchor="middle" font-size="11">评分制通道 · 随时可换</text>
 
-        <!-- 巡逻节点 -->
         <rect class="bd-box" x="60" y="40" width="240" height="60" rx="2"/>
         <text class="bd-ink" x="180" y="65" text-anchor="middle">看门狗 · 每 3s</text>
         <text class="bd-faint" x="180" y="85" text-anchor="middle" font-size="11">检查 VM 引用是否有效，失效则重建</text>
@@ -158,7 +145,6 @@
         <text class="bd-ink" x="860" y="295" text-anchor="middle">访问器锁校验 · 每拍</text>
         <text class="bd-faint" x="860" y="315" text-anchor="middle" font-size="11">被绕 100ms 内重新钉死</text>
 
-        <!-- 连线 -->
         <g class="bd-flow" stroke-width="1.3" stroke-dasharray="4 4">
           <line x1="300" y1="70" x2="450" y2="150"/>
           <line x1="740" y1="70" x2="590" y2="150"/>
@@ -172,7 +158,6 @@
           <path d="M590 220 l8 6 -2 -10z"/>
         </g>
 
-        <!-- 可见性门控 -->
         <rect class="bd-box-ok" x="380" y="40" width="280" height="52" rx="2"/>
         <text class="bd-ok" x="520" y="62" text-anchor="middle">可见性门控（真值口）</text>
         <text class="bd-faint" x="520" y="82" text-anchor="middle" font-size="11">页面隐藏 → 全部巡逻休眠 · 回前台 → 补跑</text>
@@ -187,7 +172,6 @@
   </figure>
 </section>
 
-<!-- ============ 关键时序细节 ============ -->
 <section>
   <div class="sec-head rv">
     <span class="no">03</span>
@@ -211,7 +195,6 @@
   </div>
 </section>
 
-<!-- ============ 底部导航 ============ -->
 <section>
   <div class="sec-head rv"><span class="no">→</span><h2>继续阅读</h2></div>
   <div class="cards rv">
@@ -239,6 +222,6 @@
 
 </div>
 
-<script src="./assets/site.js?v=52" defer></script>
+<script src="./assets/site.js?v=53" defer></script>
 </body>
 </html>

@@ -1,7 +1,5 @@
-// VaIMod 插件集市公共前端工具（无第三方依赖）
 export const API = '/PM/api';
 
-// ---------------- 主题：浅色 / 深色 / 跟随系统（与官网共用 localStorage 键） ----------------
 const THEME_KEY = 'vaimod-theme';
 const lightMedia = typeof window !== 'undefined' && window.matchMedia
   ? window.matchMedia('(prefers-color-scheme: light)')
@@ -106,7 +104,7 @@ export function el(tag, attrs = {}, ...children) {
     if (v === false || v === null || v === undefined) continue;
     if (k === 'class') node.className = v;
     else if (k === 'text') node.textContent = v;
-    else if (k === 'html') node.innerHTML = v; // 仅用于静态骨架/可信图标
+    else if (k === 'html') node.innerHTML = v;
     else if (k === 'dataset') Object.assign(node.dataset, v);
     else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2).toLowerCase(), v);
     else if (k === 'disabled' || k === 'checked' || k === 'selected' || k === 'open' || k === 'required') {
@@ -197,7 +195,7 @@ export function skeletonCards(n = 6) {
         { class: 'pm-card pm-skel', 'aria-hidden': 'true' },
         el('div', { class: 'pm-skel-row' },
           el('div', { class: 'pm-skel pm-skel-icon' }),
-          el('div', { class: 'pm-skel-col' },
+          el('div', { class: 'pm-skel pm-skel-col' },
             el('div', { class: 'pm-skel pm-skel-title' }),
             el('div', { class: 'pm-skel pm-skel-meta' }),
           ),
@@ -221,11 +219,16 @@ export function brandNode(href = 'https://vaimod.pages.dev/') {
   return wrap;
 }
 
+const SAFE_IMAGE_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/;
+export function safeImage(s) {
+  return typeof s === 'string' && SAFE_IMAGE_RE.test(s) ? s : '';
+}
+
 export function avatarNode(user, size = 36) {
   const box = el('span', { class: 'pm-avatar', style: `width:${size}px;height:${size}px` });
-  if (user && user.avatar && /^data:image\/(png|jpeg|jpg|webp|gif);base64,/.test(user.avatar)) {
-    const img = el('img', { src: user.avatar, alt: '', loading: 'lazy' });
-    box.appendChild(img);
+  const src = user ? safeImage(user.avatar) : '';
+  if (src) {
+    box.appendChild(el('img', { src, alt: '', loading: 'lazy' }));
   } else {
     box.textContent = String((user && (user.displayName || user.username)) || '?').slice(0, 1).toUpperCase();
   }
@@ -236,22 +239,24 @@ export function installUrl(slug) {
   return `${location.origin}/PM/api/plugins/${encodeURIComponent(slug)}/plugin.js`;
 }
 
-const SAFE_IMAGE_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/;
+const GLYPH_SVG =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2 4.5 7.4v9.2L12 20.8l7.5-4.2V7.4L12 3.2Z"/><path d="M4.8 7.5 12 11.6l7.2-4.1M12 11.6v8.9"/></svg>';
 
-/** 插件 Logo（图标）：优先展示上传的 Logo 图片，否则回退到 emoji / 默认图标 */
 export function pluginLogoNode(p, extraClass = '') {
-  const cls = `pm-icon${extraClass ? ' ' + extraClass : ''}${p && p.logo ? ' pm-icon-img' : ''}`;
-  const box = el('div', { class: cls });
-  if (p && typeof p.logo === 'string' && SAFE_IMAGE_RE.test(p.logo)) {
-    box.appendChild(el('img', { src: p.logo, alt: `${p.name || '插件'} Logo`, loading: 'lazy' }));
+  const src = p ? safeImage(p.logo) : '';
+  const box = el('div', { class: `pm-icon${extraClass ? ' ' + extraClass : ''}${src ? ' pm-icon-img' : ''}` });
+  if (src) {
+    box.appendChild(el('img', { src, alt: `${p.name || '插件'} Logo`, loading: 'lazy' }));
+  } else if (p && typeof p.icon === 'string' && /^[A-Za-z0-9\u4e00-\u9fa5]{1,2}$/.test(p.icon)) {
+    box.textContent = p.icon;
   } else {
-    box.textContent = (p && p.icon) || '🧩';
+    box.appendChild(el('span', { class: 'pm-icon-glyph', html: GLYPH_SVG }));
   }
   return box;
 }
 
-/** 插件封面：没有上传封面或格式不合法时返回 null（调用方不渲染封面区域） */
 export function pluginCoverNode(p, cls = 'pm-cover') {
-  if (!p || typeof p.cover !== 'string' || !SAFE_IMAGE_RE.test(p.cover)) return null;
-  return el('div', { class: cls }, el('img', { src: p.cover, alt: `${p.name || '插件'} 封面`, loading: 'lazy' }));
+  const src = p ? safeImage(p.cover) : '';
+  if (!src) return null;
+  return el('div', { class: cls }, el('img', { src, alt: `${p.name || '插件'} 封面`, loading: 'lazy' }));
 }

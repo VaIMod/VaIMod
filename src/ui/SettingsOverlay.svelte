@@ -18,16 +18,43 @@
   import PluginManager from './PluginManager.svelte';
   import { scopeCss } from '../core/plugin-css';
   import { fly } from 'svelte/transition';
+  import type { AccountUser } from '../core/account';
 
   let {
     settings,
     onChange,
     onClose,
+    user = null,
+    onLogout,
   }: {
     settings: Settings;
     onChange: (next: Settings) => void;
     onClose: () => void;
+    user?: AccountUser | null;
+    onLogout?: () => void;
   } = $props();
+
+  const ROLE_LABELS: Record<string, string> = {
+    security_admin: '安全策略管理员',
+    super_admin: '超级管理员',
+    admin: '管理员',
+    developer: '开发者',
+    user: '用户',
+  };
+
+  function roleLabel(role: string): string {
+    return ROLE_LABELS[role] || role || '用户';
+  }
+
+  const safeAvatar = $derived.by(() => {
+    const a = user?.avatar || '';
+    return /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(a) ? a : '';
+  });
+
+  const avatarInitial = $derived.by(() => {
+    const name = (user?.displayName || user?.username || '?').trim();
+    return name.slice(0, 1).toUpperCase();
+  });
 
   function updateSetting(patch: Partial<Settings>) {
     const next = { ...settings, ...patch };
@@ -513,6 +540,28 @@
     </button>
   </div>
   <div class="svp-settings-body">
+    {#if user}
+      <div class="svp-setting-group">账号</div>
+      <div class="svp-account-card">
+        <div class="svp-account-avatar" aria-hidden="true">
+          {#if safeAvatar}
+            <img src={safeAvatar} alt="" />
+          {:else}
+            {avatarInitial}
+          {/if}
+        </div>
+        <div class="svp-account-text">
+          <div class="svp-account-name">{user.displayName || user.username}</div>
+          <div class="svp-account-meta">@{user.username} · {roleLabel(user.role)}</div>
+        </div>
+        <button
+          class="svp-btn svp-btn-sm svp-btn-red-ghost svp-account-logout"
+          type="button"
+          onclick={() => onLogout?.()}
+          disabled={!onLogout}
+        >退出登录</button>
+      </div>
+    {/if}
     <div class="svp-setting-group">通用</div>
     <div class="svp-setting-item">
       <div class="svp-setting-text">

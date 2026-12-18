@@ -1,5 +1,5 @@
 // 认证与账号路由：注册 / 登录 / 登出 / 当前用户 / 资料 / 改密
-import { ApiError, json, ok, readJson, assertSameSite } from '../http.js';
+import { ApiError, json, ok, readJson, assertSameSite, assertUserScript } from '../http.js';
 import {
   validateUsername,
   validateEmail,
@@ -12,6 +12,8 @@ import {
   rateLimit,
   sha256Hex,
   randomId,
+  randomToken,
+  randomBytes,
 } from '../security.js';
 import {
   createSession,
@@ -161,7 +163,9 @@ export async function login(ctx) {
 
 export async function logout(ctx) {
   const { env, request } = ctx;
-  assertSameSite(request, ctx.url);
+  const client = request.headers.get('X-PM-Client') || '';
+  if (client === 'userscript') assertUserScript(request);
+  else assertSameSite(request, ctx.url);
   const auth = await getAuth(env, request);
   await destroySession(env, request);
   if (auth) await audit(env, request, auth.user.id, 'auth.logout', 'user', auth.user.id, '');
@@ -233,4 +237,162 @@ export async function changePassword(ctx) {
   await revokeUserSessions(env, user.id, tokenHash);
   await audit(env, request, user.id, 'auth.password_change', 'user', user.id, '');
   return ok({ message: '密码已更新' });
+}
+
+// ---------------- 设备授权登录（VaIMod 客户端） ----------------
+// 浏览器已登录用户在 /PM/?device=CODE 确认后，客户端用 deviceCode 换取 Bearer 令牌。
+// 状态存 D1（强一致），令牌经 KV 短暂中转（5 分钟、一次性读取）。
+
+const DEVICE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const DEVICE_TTL = 600;
+
+function genUserCode() {
+  const bytes = randomBytes(8);
+  let s = '';
+  for (let i = 0; i < 8; i++) s += DEVICE_ALPHABET[bytes[i] % DEVICE_ALPHABET.length];
+  return s.slice(0, 4) + '-' + s.slice(4);
+}
+
+function normalizeUserCode(v) {
+  const raw = String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return raw.length === 8 ? raw.slice(0, 4) + '-' + raw.slice(4) : '';
+}
+
+async function purgeExpiredGrants(env, now) {
+  try {
+    await env.DB.prepare('DELETE FROM device_grants WHERE expires_at < ?').bind(now - 3600).run();
+  } catch {
+    /* ignore */
+  }
+}
+
+export async function deviceCode(ctx) {
+  const { env, request } = ctx;
+  assertUserScript(request);
+  await rateLimit(env, request, 'device-code', 30, 3600);
+  const now = Math.floor(Date.now() / 1000);
+  const exp = now + DEVICE_TTL;
+  await purgeExpiredGrants(env, now);
+  const secret = randomToken(32);
+  const hash = await sha256Hex(secret);
+  let userCode = '';
+  for (let i = 0; i < 6; i++) {
+    const candidate = genUserCode();
+    const exists = await env.DB.prepare('SELECT 1 FROM device_grants WHERE user_code = ?')
+      .bind(candidate)
+      .first();
+    if (!exists) {
+      userCode = candidate;
+      break;
+    }
+  }
+  if (!userCode) throw new ApiError(503, '授权码生成失败，请稍后重试', 'CODE_GEN_FAILED');
+  await env.DB.prepare(
+    'INSERT INTO device_grants (device_hash, user_code, status, created_at, expires_at) VALUES (?, ?, ?, ?, ?)',
+  )
+    .bind(hash, userCode, 'pending', now, exp)
+    .run();
+  return json({
+    ok: true,
+    deviceCode: secret,
+    userCode,
+    verificationUri: `${ctx.url.origin}/PM/?device=${encodeURIComponent(userCode)}`,
+    expiresIn: DEVICE_TTL,
+    interval: 3,
+  });
+}
+
+export async function deviceApprove(ctx) {
+  const { env, request } = ctx;
+  assertSameSite(request, ctx.url);
+  if ((request.headers.get('X-PM-Client') || '') !== 'web') {
+    throw new ApiError(403, '请在网页端确认授权', 'WEB_ONLY');
+  }
+  const { user } = await requireUser(env, request);
+  await rateLimit(env, request, 'device-approve', 60, 3600);
+  const body = await readJson(request, 5000);
+  const code = normalizeUserCode(body.userCode);
+  if (!code) throw new ApiError(400, '授权码格式不正确', 'BAD_CODE');
+  const decision = body.decision === 'deny' ? 'deny' : 'approve';
+  const now = Math.floor(Date.now() / 1000);
+  const row = await env.DB.prepare('SELECT * FROM device_grants WHERE user_code = ?')
+    .bind(code)
+    .first();
+  if (!row || Number(row.expires_at) <= now) {
+    if (row) {
+      await env.DB.prepare('DELETE FROM device_grants WHERE device_hash = ?')
+        .bind(row.device_hash)
+        .run();
+    }
+    throw new ApiError(404, '授权码不存在或已过期，请在客户端重新获取', 'CODE_INVALID');
+  }
+  if (row.status !== 'pending') {
+    throw new ApiError(409, '该授权码已经处理过', 'CODE_USED');
+  }
+  if (decision === 'deny') {
+    await env.DB.prepare("UPDATE device_grants SET status = 'denied', approved_at = ? WHERE device_hash = ?")
+      .bind(now, row.device_hash)
+      .run();
+    await audit(env, request, user.id, 'auth.device_deny', 'user', user.id, code);
+    return ok({ status: 'denied' });
+  }
+  const sess = await createSession(env, request, user);
+  try {
+    await env.KV.put(
+      `pm:device:tok:${row.device_hash}`,
+      JSON.stringify({ token: sess.token, user: publicUser(user) }),
+      { expirationTtl: DEVICE_TTL },
+    );
+  } catch {
+    throw new ApiError(503, '授权服务暂时不可用，请稍后再试', 'KV_FAIL');
+  }
+  await env.DB.prepare(
+    "UPDATE device_grants SET status = 'approved', user_id = ?, approved_at = ? WHERE device_hash = ?",
+  )
+    .bind(user.id, now, row.device_hash)
+    .run();
+  await audit(env, request, user.id, 'auth.device_approve', 'user', user.id, code);
+  return ok({ status: 'approved', user: publicUser(user) });
+}
+
+export async function deviceToken(ctx) {
+  const { env, request } = ctx;
+  assertUserScript(request);
+  await rateLimit(env, request, 'device-token', 400, 600);
+  const body = await readJson(request, 5000);
+  const secret = typeof body.deviceCode === 'string' ? body.deviceCode : '';
+  if (secret.length < 40 || secret.length > 128) {
+    throw new ApiError(400, '缺少设备授权码', 'BAD_DEVICE_CODE');
+  }
+  const hash = await sha256Hex(secret);
+  const now = Math.floor(Date.now() / 1000);
+  const row = await env.DB.prepare('SELECT * FROM device_grants WHERE device_hash = ?')
+    .bind(hash)
+    .first();
+  if (!row) throw new ApiError(400, '授权已过期，请重新获取', 'EXPIRED');
+  if (Number(row.expires_at) <= now) {
+    await env.DB.prepare('DELETE FROM device_grants WHERE device_hash = ?').bind(hash).run();
+    throw new ApiError(400, '授权已过期，请重新获取', 'EXPIRED');
+  }
+  if (row.status === 'pending') return ok({ status: 'pending' });
+  if (row.status === 'denied') {
+    await env.DB.prepare('DELETE FROM device_grants WHERE device_hash = ?').bind(hash).run();
+    return ok({ status: 'denied' });
+  }
+  let payload = null;
+  try {
+    payload = await env.KV.get(`pm:device:tok:${hash}`, 'json');
+  } catch {
+    payload = null;
+  }
+  if (!payload || typeof payload.token !== 'string') {
+    return ok({ status: 'pending' });
+  }
+  try {
+    await env.KV.delete(`pm:device:tok:${hash}`);
+  } catch {
+    /* ignore */
+  }
+  await env.DB.prepare('DELETE FROM device_grants WHERE device_hash = ?').bind(hash).run();
+  return ok({ status: 'approved', token: payload.token, user: payload.user });
 }

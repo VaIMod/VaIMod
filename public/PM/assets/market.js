@@ -1,4 +1,3 @@
-// VaIMod 插件集市前端逻辑
 import {
   api,
   el,
@@ -13,6 +12,7 @@ import {
   pluginLogoNode,
   pluginCoverNode,
   currentTheme,
+  safeImage,
   API,
 } from './common.js';
 
@@ -34,6 +34,8 @@ const state = {
   editId: '',
   pendingAvatar: undefined,
   profileAvatar: null,
+  device: '',
+  deviceBusy: false,
 };
 
 const els = {
@@ -61,11 +63,12 @@ const els = {
   registerForm: $('registerForm'),
   turnstileBox: $('turnstileBox'),
   pluginDetail: $('pluginDetail'),
+  deviceDialog: $('deviceDialog'),
+  deviceBody: $('deviceBody'),
 };
 
 $('yr').textContent = String(new Date().getFullYear());
 
-// ---------------- 骨架屏工具 ----------------
 function skeletonGrid(n = 6) {
   const frag = document.createDocumentFragment();
   for (let i = 0; i < n; i++) {
@@ -90,7 +93,6 @@ function skeletonGrid(n = 6) {
   return frag;
 }
 
-// ---------------- 认证区 ----------------
 function renderAuthArea() {
   clear(els.authArea);
   if (!state.me) {
@@ -102,8 +104,9 @@ function renderAuthArea() {
   }
   const admin = ['admin', 'super_admin', 'security_admin'].includes(state.me.role);
   const av = el('button', { class: 'pm-userbtn', type: 'button', title: '账号资料', onclick: () => scrollToDev() });
-  if (state.me.avatar) {
-    const img = el('img', { src: state.me.avatar, alt: '' });
+  const avatarSrc = safeImage(state.me.avatar);
+  if (avatarSrc) {
+    const img = el('img', { src: avatarSrc, alt: '' });
     av.appendChild(img);
   } else {
     av.appendChild(el('span', { class: 'pm-avatar-fallback', text: (state.me.displayName || state.me.username).slice(0, 1) }));
@@ -135,7 +138,6 @@ async function logout() {
   toast('已退出登录');
 }
 
-// ---------------- Turnstile ----------------
 function setTurnstileState(text, kind = '') {
   const box = $('turnstileState');
   if (!box) return;
@@ -252,11 +254,11 @@ function switchAuthTab(tab) {
   document.querySelectorAll('.pm-auth-tab').forEach((b) => b.classList.toggle('on', b.dataset.authTab === state.authTab));
   els.loginForm.hidden = state.authTab !== 'login';
   els.registerForm.hidden = state.authTab !== 'register';
-  $('authTitle').textContent = state.authTab === 'login' ? '登录插件集市' : '注册开发者账号';
+  $('authTitle').textContent = state.authTab === 'login' ? '登录 VaIMod 账号' : '注册 VaIMod 账号';
   $('authSub').textContent =
     state.authTab === 'login'
-      ? '登录后可上传插件、管理账号；管理员可进入审核台。'
-      : '注册前需完成人机验证；第一个注册的账号会成为安全策略管理员。';
+      ? '一个账号通用于插件集市与 VaIMod 客户端。'
+      : '填写账号信息并完成人机验证即可注册。';
   setAuthError('');
 }
 
@@ -280,7 +282,6 @@ els.authDialog.addEventListener('close', () => {
   setAuthError('');
 });
 
-// 主题切换时重绘 Turnstile，使其配色跟随站点
 window.addEventListener('vaimod:themechange', () => {
   if (!els.authDialog.open || state.tsWidget === null) return;
   try {
@@ -322,6 +323,7 @@ async function onLoginSubmit(e) {
     closeAuth();
     renderAuthArea();
     renderDev();
+    if (state.device) renderDevice();
     toast(`欢迎回来，${state.me.displayName || state.me.username}`);
   } catch (err) {
     setAuthError(err.message || '登录失败');
@@ -364,7 +366,8 @@ async function onRegisterSubmit(e) {
     closeAuth();
     renderAuthArea();
     renderDev();
-    toast(data.firstAdmin ? '注册成功，你已成为安全策略管理员' : '注册成功，已自动登录');
+    if (state.device) renderDevice();
+    toast('注册成功，已自动登录');
   } catch (err) {
     setAuthError(err.message || '注册失败');
     resetTurnstile();
@@ -377,7 +380,6 @@ async function onRegisterSubmit(e) {
 els.loginForm.addEventListener('submit', onLoginSubmit);
 els.registerForm.addEventListener('submit', onRegisterSubmit);
 
-// ---------------- 发现插件 ----------------
 function renderStats() {
   clear(els.statsRow);
   const s = (state.meta && state.meta.stats) || { plugins: 0, users: 0 };
@@ -479,7 +481,7 @@ async function loadPlugins() {
     if (items.length === 0) {
       els.grid.appendChild(
         el('div', { class: 'pm-empty' },
-          el('div', { class: 'pm-empty-icon', text: '🧩' }),
+          el('span', { class: 'pm-empty-glyph', html: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2 4.5 7.4v9.2L12 20.8l7.5-4.2V7.4L12 3.2Z"/><path d="M4.8 7.5 12 11.6l7.2-4.1M12 11.6v8.9"/></svg>' }),
           el('p', { text: state.query ? `没有找到与「${state.query}」匹配的插件` : '集市里还没有已上线的插件' }),
         ),
       );
@@ -538,8 +540,24 @@ async function showPluginDetail(slug) {
     );
     els.pluginDetail.appendChild(urlRow);
     els.pluginDetail.appendChild(
-      el('p', { class: 'pm-hint', text: '安装方式：在 VaIMod 主面板打开「插件集市」，把上面的 URL 粘贴到「插件 URL」输入框即可安装；也可以直接搜索插件名称安装。' }),
+      el('p', { class: 'pm-hint', text: '安装方式：在 VaIMod 面板中打开「插件集市」标签页，粘贴上面的 URL 安装，或直接搜索插件名称。插件集市默认关闭，可在设置 → 标签页中开启。' }),
     );
+    if (p.scan) {
+      const level = p.scan.level || 'clean';
+      const levelText =
+        level === 'blocked' ? '源码未通过安全扫描' : level === 'review' ? '存在需要人工核对的项目' : '静态扫描未发现风险项';
+      const scanBox = el('div', { class: 'pm-scan-summary' + (level !== 'clean' ? ' warn' : '') },
+        el('strong', { text: '安全扫描' }),
+        el('span', { text: levelText }),
+      );
+      if (p.scan.warnings && p.scan.warnings.length) {
+        scanBox.appendChild(el('p', { class: 'pm-hint', text: p.scan.warnings.join('；') }));
+      }
+      els.pluginDetail.appendChild(scanBox);
+    }
+    if (p.sha256) {
+      els.pluginDetail.appendChild(el('p', { class: 'pm-hint pm-mono', text: `SHA-256 ${p.sha256}` }));
+    }
     if (p.description) els.pluginDetail.appendChild(el('div', { class: 'pm-detail-desc', text: p.description }));
     const meta = el('div', { class: 'pm-detail-meta' });
     if (p.tags && p.tags.length) {
@@ -574,7 +592,6 @@ els.pluginDialog.addEventListener('click', (e) => {
   if (e.target === els.pluginDialog) els.pluginDialog.close();
 });
 
-// ---------------- 开发者中心 ----------------
 function renderDev() {
   const logged = !!state.me;
   els.devContent.hidden = !logged;
@@ -600,7 +617,7 @@ function renderProfile() {
   const u = state.me;
   const row = el('div', { class: 'pm-profile-row' });
   const avatarBox = el('div', { class: 'pm-avatar-preview' });
-  const src = state.pendingAvatar !== undefined ? state.pendingAvatar : (state.profileAvatar !== undefined ? state.profileAvatar : u.avatar);
+  const src = safeImage(state.pendingAvatar !== undefined ? state.pendingAvatar : (state.profileAvatar !== undefined ? state.profileAvatar : u.avatar));
   if (src) avatarBox.appendChild(el('img', { src, alt: '头像' }));
   else avatarBox.textContent = (u.displayName || u.username).slice(0, 1);
   row.appendChild(avatarBox);
@@ -772,7 +789,6 @@ function editPlugin(p) {
   f.elements.slug.disabled = true;
   f.elements.category.value = p.category || '工具';
   f.elements.tags.value = (p.tags || []).join(', ');
-  f.elements.icon.value = p.icon || '';
   f.elements.logo.value = p.logo || '';
   f.elements.cover.value = p.cover || '';
   renderAssetPreviews();
@@ -839,7 +855,6 @@ els.pluginForm.addEventListener('submit', async (e) => {
     slug: f.elements.slug.value.trim(),
     category: f.elements.category.value,
     tags: f.elements.tags.value,
-    icon: f.elements.icon.value.trim(),
     logo: f.elements.logo.value || '',
     cover: f.elements.cover.value || '',
     homepage: f.elements.homepage.value.trim(),
@@ -871,7 +886,6 @@ els.pluginForm.addEventListener('submit', async (e) => {
   }
 });
 
-// ---------------- Logo / 封面上传（客户端压缩为 DataURL） ----------------
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 let webpSupport = null;
 function canWebp() {
@@ -1004,7 +1018,104 @@ function bindAssetInput(fileId, hiddenName, clearId, opts, label) {
 bindAssetInput('logoFile', 'logo', 'logoClear', { w: 256, h: 256, mode: 'contain', maxBytes: 64 * 1024 }, 'Logo');
 bindAssetInput('coverFile', 'cover', 'coverClear', { w: 1200, h: 400, mode: 'cover', maxBytes: 192 * 1024 }, '封面');
 
-// ---------------- 初始化 ----------------
+function formatDeviceCode(code) {
+  const raw = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return raw.length === 8 ? raw.slice(0, 4) + '-' + raw.slice(4) : raw;
+}
+
+function renderDevice() {
+  const box = els.deviceBody;
+  if (!box || !state.device) return;
+  clear(box);
+  const code = formatDeviceCode(state.device);
+  if (!state.me) {
+    box.append(
+      el('p', { class: 'pm-hint', text: '请先登录要授权的 VaIMod 账号，登录后再确认授权。' }),
+      el('div', { class: 'pm-device-code', text: code }),
+      el('div', { class: 'pm-inline-btns' },
+        el('button', { type: 'button', class: 'pm-btn pm-btn-primary', onclick: () => openAuth('login') }, '登录'),
+        el('button', { type: 'button', class: 'pm-btn', onclick: () => openAuth('register') }, '注册账号'),
+      ),
+    );
+    return;
+  }
+  if (state.deviceBusy) {
+    box.appendChild(el('p', { class: 'pm-hint', text: '正在处理…' }));
+    return;
+  }
+  const name = state.me.displayName || state.me.username;
+  box.append(
+    el('p', { class: 'pm-hint', text: '确认把下方账号授权给 VaIMod 客户端？授权后客户端可使用该账号访问变量与云数据面板，并管理插件投稿。' }),
+    el('div', { class: 'pm-device-account' },
+      el('strong', { text: name }),
+      el('span', { class: 'pm-hint', text: `@${state.me.username} · ${roleLabel(state.me.role)}` }),
+    ),
+    el('div', { class: 'pm-device-code', text: code }),
+    el('div', { class: 'pm-inline-btns' },
+      el('button', { type: 'button', class: 'pm-btn pm-btn-primary', onclick: () => decideDevice('approve') }, '授权登录'),
+      el('button', { type: 'button', class: 'pm-btn pm-btn-ghost', onclick: () => decideDevice('deny') }, '拒绝'),
+    ),
+  );
+}
+
+async function decideDevice(decision) {
+  if (!state.device || state.deviceBusy) return;
+  state.deviceBusy = true;
+  renderDevice();
+  try {
+    await api('/auth/device/approve', {
+      method: 'POST',
+      body: { userCode: state.device, decision },
+    });
+    clear(els.deviceBody);
+    if (decision === 'approve') {
+      els.deviceBody.append(
+        el('div', { class: 'pm-device-done' },
+          el('strong', { text: '已授权' }),
+          el('p', { class: 'pm-hint', text: '可以关闭此页面，回到 ccw.site 继续使用 VaIMod。' }),
+        ),
+        el('div', { class: 'pm-inline-btns' },
+          el('button', { type: 'button', class: 'pm-btn pm-btn-primary', onclick: () => els.deviceDialog.close() }, '完成'),
+        ),
+      );
+    } else {
+      els.deviceBody.append(
+        el('div', { class: 'pm-device-done' },
+          el('strong', { text: '已拒绝' }),
+          el('p', { class: 'pm-hint', text: '客户端不会获得登录状态。' }),
+        ),
+        el('div', { class: 'pm-inline-btns' },
+          el('button', { type: 'button', class: 'pm-btn', onclick: () => els.deviceDialog.close() }, '关闭'),
+        ),
+      );
+    }
+    state.device = '';
+  } catch (err) {
+    clear(els.deviceBody);
+    els.deviceBody.append(
+      el('p', { class: 'pm-error', text: err.message || '操作失败，请重试' }),
+      el('div', { class: 'pm-inline-btns' },
+        el('button', { type: 'button', class: 'pm-btn pm-btn-primary', onclick: () => { state.deviceBusy = false; renderDevice(); } }, '重试'),
+      ),
+    );
+  } finally {
+    state.deviceBusy = false;
+  }
+}
+
+function openDeviceDialog() {
+  if (!state.device || !els.deviceDialog) return;
+  renderDevice();
+  if (!els.deviceDialog.open) els.deviceDialog.showModal();
+}
+
+if (els.deviceClose) els.deviceClose.addEventListener('click', () => els.deviceDialog.close());
+if (els.deviceDialog) {
+  els.deviceDialog.addEventListener('click', (e) => {
+    if (e.target === els.deviceDialog) els.deviceDialog.close();
+  });
+}
+
 els.searchForm.addEventListener('submit', (e) => {
   e.preventDefault();
   state.query = els.searchInput.value.trim();
@@ -1029,6 +1140,8 @@ els.sortSelect.addEventListener('change', () => {
 });
 
 async function init() {
+  const qDevice = new URLSearchParams(location.search).get('device');
+  if (qDevice) state.device = formatDeviceCode(qDevice);
   try {
     const [meta, meData] = await Promise.all([api('/meta'), api('/auth/me').catch(() => ({ user: null }))]);
     state.meta = meta;
@@ -1043,6 +1156,7 @@ async function init() {
     renderDev();
     await loadPlugins();
     if (state.me) await loadMyPlugins();
+    if (state.device) openDeviceDialog();
     if (location.hash === '#login') openAuth('login');
     if (location.hash === '#register') openAuth('register');
   } catch (err) {

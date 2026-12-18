@@ -7,6 +7,8 @@ import {
   preparePluginRow,
   publicPlugin,
   parseTags,
+  scanPluginCode,
+  extractPluginUid,
   CATEGORIES,
 } from '../plugins.js';
 
@@ -81,7 +83,7 @@ export async function listPlugins(ctx) {
   const total = Number(totalRow?.n || 0);
   const rows = await env.DB.prepare(
     `SELECT p.id, p.slug, p.plugin_uid, p.name, p.summary, p.category, p.tags, p.icon, p.logo, p.cover, p.homepage, p.license,
-            p.downloads, p.live_version, p.published_at, p.updated_at,
+            p.downloads, p.live_version, p.live_sha256, p.scan_report, p.published_at, p.updated_at,
             u.username AS owner_username, u.display_name AS owner_name
      FROM plugins p JOIN users u ON u.id = p.owner_id
      WHERE ${w}
@@ -110,7 +112,8 @@ export async function pluginDetail(ctx, slug) {
   if (!SLUG_RE.test(slug)) throw new ApiError(404, '插件不存在', 'NOT_FOUND');
   const row = await env.DB.prepare(
     `SELECT p.id, p.slug, p.plugin_uid, p.name, p.summary, p.description, p.category, p.tags, p.icon,
-            p.logo, p.cover, p.homepage, p.license, p.downloads, p.live_version, p.published_at, p.updated_at,
+            p.logo, p.cover, p.homepage, p.license, p.downloads, p.live_version, p.live_sha256, p.scan_report,
+            p.published_at, p.updated_at,
             u.username AS owner_username, u.display_name AS owner_name
      FROM plugins p JOIN users u ON u.id = p.owner_id
      WHERE p.slug = ? COLLATE NOCASE AND p.live_version IS NOT NULL AND p.status != 'offline'`,
@@ -263,7 +266,14 @@ export async function devCreate(ctx) {
     .first();
   if (exists) throw new ApiError(409, 'slug 已被占用，请更换', 'SLUG_TAKEN');
   const id = randomId('pl_');
-  const pluginUid = extractUidSafe(prepared.code, prepared.slug);
+  const pluginUid = extractUidSafe(prepared.code, '');
+  if (!pluginUid) throw new ApiError(400, '源码中缺少合法的插件 id 字段', 'BAD_PLUGIN_ID');
+  const uidTaken = await env.DB.prepare(
+    "SELECT slug FROM plugins WHERE plugin_uid = ? AND status != 'rejected' LIMIT 1",
+  )
+    .bind(pluginUid)
+    .first();
+  if (uidTaken) throw new ApiError(409, `插件 id「${pluginUid}」已被其他插件占用，请更换`, 'PLUGIN_ID_TAKEN');
   const now = Math.floor(Date.now() / 1000);
   await env.DB.prepare(
     `INSERT INTO plugins (id, owner_id, slug, plugin_uid, name, summary, description, category, tags, icon, logo, cover, homepage, license, version, changelog, code, code_sha256, code_size, scan_report, status, created_at, updated_at)
@@ -300,8 +310,7 @@ export async function devCreate(ctx) {
 }
 
 function extractUidSafe(code, fallback) {
-  const m = code.match(/\bid\s*:\s*['"]([a-z0-9][a-z0-9_-]{1,47})['"]/);
-  return m ? m[1] : fallback;
+  return extractPluginUid(code, fallback);
 }
 
 export async function devUpdate(ctx, id) {
@@ -329,7 +338,11 @@ export async function devUpdate(ctx, id) {
     .first();
   if (seen) throw new ApiError(409, '该版本号已发布过，请提升版本号', 'VERSION_TAKEN');
   const now = Math.floor(Date.now() / 1000);
-  const pluginUid = extractUidSafe(prepared.code, prepared.slug);
+  const pluginUid = extractUidSafe(prepared.code, '');
+  if (!pluginUid) throw new ApiError(400, '源码中缺少合法的插件 id 字段', 'BAD_PLUGIN_ID');
+  if (pluginUid !== row.plugin_uid) {
+    throw new ApiError(400, `不能修改已有插件的 id（当前为 ${row.plugin_uid}）`, 'PLUGIN_ID_CHANGED');
+  }
   await env.DB.prepare(
     `UPDATE plugins SET plugin_uid = ?, name = ?, summary = ?, description = ?, category = ?, tags = ?, icon = ?, logo = ?, cover = ?, homepage = ?, license = ?, version = ?, changelog = ?, code = ?, code_sha256 = ?, code_size = ?, scan_report = ?, status = 'pending', reject_reason = NULL, updated_at = ? WHERE id = ?`,
   )

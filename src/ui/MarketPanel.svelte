@@ -1,10 +1,8 @@
 <script lang="ts">
-  // ===== 插件集市（主面板内置 Tab） =====
-  // 能力：直接搜索官方插件集市、一键安装、复制/粘贴插件 URL 安装。
-  // 所有列表数据来自 https://vaimod.pages.dev/PM/api（只读公开接口，CORS *）。
   import { parsePluginSource, PluginParseError, type PluginDef } from '../core/plugins';
   import { pluginRegistry } from '../core/plugin-registry';
   import { purgeCspMetas } from '../core/csp-guard';
+  import { getAccountState, subscribeAccount } from '../core/account';
 
   let {
     onToast,
@@ -16,27 +14,12 @@
 
   const PM_ORIGIN = 'https://vaimod.pages.dev';
   const PM_API = `${PM_ORIGIN}/PM/api`;
+  const OFFICIAL_PLUGIN_RE = /^\/PM\/api\/plugins\/([^/]+)\/plugin\.js$/;
 
-  /**
-   * 跨域取文本（CCW 页面域 → vaimod.pages.dev）。
-   * CCW 会往 document 里塞 <meta http-equiv="Content-Security-Policy">，
-   * 一旦生效 connect-src 就会拦掉这里的 fetch。cspGuard 在 document-start 已经
-   * 把这条注入链拦下；万一有漏网的 meta（或注入发生在守卫之前），这里再清扫
-   * 一次现有 DOM 并重试，避免"安装失败"变成死路。
-   */
-  async function fetchText(url: string): Promise<string> {
-    const opts: RequestInit = { credentials: 'omit', cache: 'no-store', mode: 'cors' };
-    try {
-      const res = await fetch(url, opts);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return await res.text();
-    } catch (e) {
-      if (!purgeCspMetas()) throw e;
-      const res = await fetch(url, opts);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return await res.text();
-    }
-  }
+  let token = $state(getAccountState().token);
+  $effect(() => subscribeAccount(() => {
+    token = getAccountState().token;
+  }));
 
   interface MarketItem {
     slug: string;
@@ -53,6 +36,15 @@
     downloads: number;
     updatedAt: number;
     installUrl: string;
+    sha256: string;
+    scanLevel: string;
+  }
+
+  interface OfficialInfo {
+    sha256: string;
+    pluginId: string;
+    scanLevel: string;
+    scanWarnings: string[];
   }
 
   let query = $state('');
@@ -80,11 +72,71 @@
     onToast?.(text, kind);
   }
 
-  // 仅接受后端校验过的位图 DataURL，避免任意字符串进入 img[src]
   function safeImage(s: string | undefined): string {
     return typeof s === 'string' && /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(s)
       ? s
       : '';
+  }
+
+  function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
+    const h: Record<string, string> = { ...extra };
+    if (token) h['Authorization'] = `Bearer ${token}`;
+    return h;
+  }
+
+  /** 跨域文本请求；CCW 注入的 CSP meta 可能拦掉 fetch，清扫后重试一次 */
+  async function fetchTextWithRetry(url: string): Promise<{ text: string; sha256Header: string }> {
+    const run = async () => {
+      const res = await fetch(url, {
+        method: 'GET',
+        credentials: 'omit',
+        cache: 'no-store',
+        mode: 'cors',
+        headers: authHeaders(),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const text = await res.text();
+      return { text, sha256Header: (res.headers.get('x-content-sha256') || '').trim().toLowerCase() };
+    };
+    try {
+      return await run();
+    } catch (e) {
+      if (!purgeCspMetas()) throw e;
+      return await run();
+    }
+  }
+
+  async function fetchJson(url: string): Promise<Record<string, unknown>> {
+    const { text } = await fetchTextWithRetry(url);
+    let data: unknown;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error('响应格式异常');
+    }
+    if (!data || typeof data !== 'object') throw new Error('响应格式异常');
+    return data as Record<string, unknown>;
+  }
+
+  async function sha256Hex(text: string): Promise<string> {
+    const subtle = globalThis.crypto?.subtle;
+    if (!subtle) throw new Error('当前环境不支持 SHA-256 校验，已取消安装');
+    const buf = await subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return Array.from(new Uint8Array(buf))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+
+  async function fetchOfficialInfo(slug: string): Promise<OfficialInfo> {
+    const data = await fetchJson(`${PM_API}/plugins/${encodeURIComponent(slug)}`);
+    const p = (data.plugin || {}) as Record<string, unknown>;
+    const scan = (p.scan || {}) as Record<string, unknown>;
+    return {
+      sha256: typeof p.sha256 === 'string' ? p.sha256.toLowerCase() : '',
+      pluginId: typeof p.pluginId === 'string' ? p.pluginId : '',
+      scanLevel: typeof scan.level === 'string' ? scan.level : '',
+      scanWarnings: Array.isArray(scan.warnings) ? scan.warnings.map((w) => String(w)) : [],
+    };
   }
 
   async function loadList(q: string) {
@@ -93,10 +145,11 @@
     error = '';
     try {
       const url = `${PM_API}/plugins?limit=24${q.trim() ? `&q=${encodeURIComponent(q.trim())}` : ''}`;
-      const data = JSON.parse(await fetchText(url)) as { items?: MarketItem[]; total?: number };
+      const data = await fetchJson(url);
       if (seq !== reqSeq) return;
-      items = Array.isArray(data.items) ? data.items : [];
-      total = typeof data.total === 'number' ? data.total : items.length;
+      const list = Array.isArray(data.items) ? (data.items as MarketItem[]) : [];
+      items = list;
+      total = typeof data.total === 'number' ? data.total : list.length;
     } catch (e) {
       if (seq !== reqSeq) return;
       error = e instanceof Error ? e.message : String(e);
@@ -138,8 +191,8 @@
     }
   }
 
-  async function installFromUrl(raw: string, source: 'list' | 'manual' = 'manual', label = '') {
-    const url = raw.trim();
+  async function installFromUrl(raw: string, source: 'list' | 'manual' = 'manual', item?: MarketItem) {
+    const url = item ? item.installUrl : raw.trim();
     if (!url) return;
     let u: URL;
     try {
@@ -153,25 +206,70 @@
       return;
     }
     const trusted = u.origin === PM_ORIGIN && u.pathname.startsWith('/PM/');
+    const slugMatch = trusted ? OFFICIAL_PLUGIN_RE.exec(u.pathname) : null;
+
     if (!trusted && source === 'manual') {
       const ok = confirm(
-        `该地址不在官方插件集市域名下：\n${u.origin}\n\n插件代码会以页面级权限运行，确定继续安装？`,
+        `该地址不在官方插件集市域名下：\n${u.origin}\n\n插件代码会以页面级权限运行，无法校验其完整性，确定继续安装？`,
       );
       if (!ok) return;
     }
-    if (source === 'list') installing = label || url;
+    if (slugMatch && !item) {
+      const ok = confirm(`将通过官方插件集市地址安装：\n${decodeURIComponent(slugMatch[1])}\n\n确定继续？`);
+      if (!ok) return;
+    }
+
+    if (source === 'list') installing = item?.slug || url;
     else urlInstalling = true;
     try {
-      const src = await fetchText(u.toString());
-      if (src.length > 400_000) throw new Error('插件源码过大（>400KB）');
-      const def = parsePluginSource(src) as BuiltinDef;
+      let expectedSha = item?.sha256 ? item.sha256.toLowerCase() : '';
+      let expectedId = item?.pluginId || '';
+      let scanLevel = '';
+      let scanWarnings: string[] = [];
+
+      if (slugMatch) {
+        const slug = decodeURIComponent(slugMatch[1]);
+        const info = await fetchOfficialInfo(slug);
+        if (!info.sha256) throw new Error('官方接口未返回校验值，已取消安装');
+        if (expectedSha && info.sha256 !== expectedSha) throw new Error('插件信息与列表不一致，已取消安装');
+        if (expectedId && info.pluginId && info.pluginId !== expectedId) throw new Error('插件 ID 与列表不一致，已取消安装');
+        expectedSha = info.sha256;
+        expectedId = expectedId || info.pluginId;
+        scanLevel = info.scanLevel;
+        scanWarnings = info.scanWarnings;
+      }
+
+      const { text, sha256Header } = await fetchTextWithRetry(u.toString());
+      if (text.length > 400_000) throw new Error('插件源码过大（>400KB）');
+
+      if (trusted || expectedSha || sha256Header) {
+        const actual = await sha256Hex(text);
+        if (trusted && !expectedSha && !sha256Header) throw new Error('无法获取官方校验值，已取消安装');
+        if (expectedSha && actual !== expectedSha) throw new Error('SHA-256 与集市记录不一致，已取消安装');
+        if (sha256Header && actual !== sha256Header) throw new Error('源码与响应头校验值不一致，已取消安装');
+      }
+
+      const def = parsePluginSource(text) as BuiltinDef;
+      if (expectedId && def.id !== expectedId) throw new Error('插件 ID 与集市记录不一致，已取消安装');
+
+      if (scanLevel === 'blocked') throw new Error('该插件未通过安全扫描，已禁止安装');
+      if (scanLevel === 'review' || scanWarnings.length > 0) {
+        const shown = scanWarnings.slice(0, 6).map((w) => `· ${w}`).join('\n');
+        const ok = confirm(
+          `安全扫描提示：\n${shown || '该插件包含需要留意的调用。'}\n\n请确认来源可信后再安装。`,
+        );
+        if (!ok) return;
+      }
+
       if (def.type === 'patch') {
+        if (!trusted) throw new Error('外部地址的补丁类插件已禁止安装');
         const ok = confirm(
           `「${def.name}」是安全补丁（type: 'patch'），会参与 VaIMod 内部管道。\n\n确认来源可信并继续安装？`,
         );
         if (!ok) return;
       }
-      const r = pluginRegistry.installParsed(def as PluginDef, src);
+
+      const r = pluginRegistry.installParsed(def as PluginDef, text);
       installVer = installVer + 1;
       if (source === 'manual') urlInput = '';
       toast(
@@ -205,23 +303,25 @@
         type="search"
         bind:value={query}
         oninput={onSearchInput}
-        placeholder="搜索插件名称、作者、标签…"
+        placeholder="搜索插件名称、作者、标签"
         spellcheck="false"
         aria-label="搜索插件集市"
       />
       <button class="svp-btn svp-btn-blue svp-btn-sm" type="submit">搜索</button>
     </form>
     <a class="svp-market-link" href={`${PM_ORIGIN}/PM/`} target="_blank" rel="noopener noreferrer">
-      打开插件集市 ↗
+      打开插件集市
     </a>
   </div>
+
+  <p class="svp-market-note">插件发布前经过源码扫描与人工审核；安装时会校验 SHA-256 完整性。</p>
 
   <div class="svp-market-urlrow">
     <input
       class="svp-input"
       type="url"
       bind:value={urlInput}
-      placeholder="粘贴插件 URL，例如 https://vaimod.pages.dev/PM/api/plugins/xxx/plugin.js"
+      placeholder="粘贴官方插件地址，例如 https://vaimod.pages.dev/PM/api/plugins/xxx/plugin.js"
       spellcheck="false"
       aria-label="插件 URL"
     />
@@ -275,7 +375,7 @@
                 <img src={safeImage(it.logo)} alt={`${it.name} Logo`} loading="lazy" />
               </span>
             {:else}
-              <span class="svp-market-icon" aria-hidden="true">{it.icon || '🧩'}</span>
+              <span class="svp-market-icon" aria-hidden="true">{it.icon || (it.name || '?').slice(0, 1)}</span>
             {/if}
             <div class="svp-market-titlewrap">
               <strong class="svp-market-name">{it.name}</strong>
@@ -291,19 +391,26 @@
             </div>
           {/if}
           <div class="svp-market-foot">
-            <span class="svp-market-dl">{it.downloads} 次下载</span>
+            <div class="svp-market-secinfo">
+              <span class="svp-market-dl">{it.downloads} 次下载</span>
+              {#if it.sha256}
+                <span class="svp-market-sec ok">已校验</span>
+              {:else if it.scanLevel === 'review'}
+                <span class="svp-market-sec warn">有警告</span>
+              {/if}
+            </div>
             <div class="svp-market-btns">
               <button
                 class="svp-btn svp-btn-ghost svp-btn-sm"
                 type="button"
                 onclick={() => copyText(it.installUrl)}
-              >复制 URL</button>
+              >复制地址</button>
               <button
                 class="svp-btn svp-btn-sm"
                 class:svp-btn-blue={!instVer}
                 type="button"
                 disabled={installing === it.slug}
-                onclick={() => installFromUrl(it.installUrl, 'list', it.slug)}
+                onclick={() => installFromUrl('', 'list', it)}
               >
                 {installing === it.slug ? '安装中…' : instVer ? '重新安装' : '安装'}
               </button>

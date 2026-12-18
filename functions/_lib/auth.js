@@ -1,5 +1,5 @@
 // 会话与鉴权：随机令牌 + SHA-256 摘要存储，D1 持久化 + KV 热缓存，HttpOnly Cookie。
-import { ApiError, getCookie, serializeCookie } from './http.js';
+import { ApiError, getCookie, getBearerToken, serializeCookie } from './http.js';
 import { randomToken, sha256Hex, randomId } from './security.js';
 
 export const SESSION_COOKIE = 'vaimod_pm_session';
@@ -69,7 +69,7 @@ export async function createSession(env, request, user) {
 }
 
 export async function destroySession(env, request) {
-  const token = getCookie(request, SESSION_COOKIE);
+  const token = getBearerToken(request) || getCookie(request, SESSION_COOKIE);
   if (!token) return;
   const tokenHash = await sha256Hex(token);
   try {
@@ -144,7 +144,7 @@ async function loadUser(env, uid) {
 
 /** 解析当前会话；无效/过期/封禁一律返回 null */
 export async function getAuth(env, request) {
-  const token = getCookie(request, SESSION_COOKIE);
+  const token = getBearerToken(request) || getCookie(request, SESSION_COOKIE);
   if (!token || token.length < 20) return null;
   const tokenHash = await sha256Hex(token);
   const now = Math.floor(Date.now() / 1000);

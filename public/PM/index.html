@@ -9,7 +9,7 @@
 <meta name="color-scheme" content="dark light">
 <link rel="icon" type="image/svg+xml" href="/assets/logo.svg">
 <script src="../assets/theme-init.js"></script>
-<link rel="stylesheet" href="./assets/pm.css?v=52">
+<link rel="stylesheet" href="./assets/pm.css?v=53">
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
 </head>
 <body>
@@ -19,7 +19,6 @@
     <nav class="pm-nav" aria-label="插件集市导航">
       <a href="#discover" class="on">发现插件</a>
       <a href="#dev">开发者中心</a>
-      <a href="/PM/AC">审核台</a>
       <a href="https://vaimod.pages.dev/install">安装 VaIMod</a>
     </nav>
     <div class="pm-top-tools">
@@ -42,7 +41,7 @@
       <h1>插件集市</h1>
       <p class="pm-sub">发现、安装与发布 VaIMod 插件。全部插件经管理员审核后上线；也可以在 VaIMod 主面板「插件集市」里直接搜索，或复制插件 URL 粘贴安装。</p>
       <form id="searchForm" class="pm-search" role="search">
-        <input id="searchInput" type="search" placeholder="搜索插件名称、简介、作者或标签…" aria-label="搜索插件" autocomplete="off" spellcheck="false">
+        <input id="searchInput" type="search" placeholder="搜索插件名称、简介、作者或标签" aria-label="搜索插件" autocomplete="off" spellcheck="false">
         <button type="submit" class="pm-btn pm-btn-primary">搜索</button>
       </form>
       <div id="statsRow" class="pm-stats" aria-live="polite">
@@ -86,7 +85,6 @@
           <div class="pm-kicker">DEVELOPERS</div>
           <h2>开发者中心</h2>
         </div>
-        <a class="pm-btn pm-btn-ghost pm-btn-sm" href="/PM/AC">管理员审核台 →</a>
       </div>
       <div id="devGate" class="pm-panel pm-gate">
         <div class="pm-skel pm-skel-line" aria-hidden="true"></div>
@@ -121,12 +119,11 @@
           </div>
           <p class="pm-hint">提交后进入管理员审核队列。源码会经过静态安全扫描（禁止 eval / new Function / document.cookie / 动态 import 等）；上线后将生成可复制到 VaIMod 的插件 URL。</p>
           <div class="pm-form-grid">
-            <label class="pm-field"><span>插件名称 *</span><input name="name" maxlength="60" required placeholder="例如：变量助手"></label>
+            <label class="pm-field"><span>插件名称 *</span><input name="name" maxlength="60" required placeholder="例如：变量导出"></label>
             <label class="pm-field"><span>版本号 *（a.b.c，各段 ≤ 100）</span><input name="version" maxlength="20" required placeholder="1.0.0" pattern="\d+\.\d+\.\d+"></label>
             <label class="pm-field"><span>Slug（可选，3-40 位小写字母/数字/短横线）</span><input name="slug" maxlength="40" placeholder="留空自动生成" pattern="[a-z0-9][a-z0-9-]{2,39}"></label>
             <label class="pm-field"><span>分类</span><select name="category" id="categorySelect"><option value="工具">工具</option></select></label>
             <label class="pm-field"><span>标签（逗号或空格分隔，最多 8 个）</span><input name="tags" maxlength="160" placeholder="变量, 批量"></label>
-            <label class="pm-field"><span>Emoji 图标（未上传 Logo 时显示）</span><input name="icon" maxlength="8" placeholder="🧩"></label>
             <label class="pm-field"><span>主页 / 仓库（https，可选）</span><input name="homepage" type="url" maxlength="300" placeholder="https://github.com/..."></label>
             <label class="pm-field"><span>开源协议（可选）</span><input name="license" maxlength="40" placeholder="MIT"></label>
           </div>
@@ -156,9 +153,9 @@
               <input type="hidden" name="cover" value="">
             </div>
           </div>
-          <label class="pm-field"><span>一句话简介 *</span><input name="summary" maxlength="240" required placeholder="插件做什么，30-80 字最佳"></label>
-          <label class="pm-field"><span>详细介绍（可选）</span><textarea name="description" rows="4" maxlength="5000" placeholder="功能说明、使用方式、注意事项…"></textarea></label>
-          <label class="pm-field"><span>更新日志（可选）</span><input name="changelog" maxlength="1000" placeholder="本次更新内容"></label>
+          <label class="pm-field"><span>一句话简介 *</span><input name="summary" maxlength="240" required placeholder="用一两句话说明插件功能"></label>
+          <label class="pm-field"><span>详细介绍（可选）</span><textarea name="description" rows="4" maxlength="5000" placeholder="功能说明、使用方式、注意事项"></textarea></label>
+          <label class="pm-field"><span>更新日志（可选）</span><input name="changelog" maxlength="1000" placeholder="本次更新内容（可选）"></label>
           <label class="pm-field">
             <span>插件源码 *（VaIMod.plugin({...}) 格式，≤ 300KB；可从本地 .js 文件载入）</span>
             <input type="file" id="codeFile" accept=".js,text/javascript,application/javascript">
@@ -190,7 +187,7 @@
       <button type="button" class="pm-auth-tab" data-auth-tab="register" role="tab">注册</button>
     </div>
     <h2 id="authTitle" class="pm-dialog-title">登录插件集市</h2>
-    <p id="authSub" class="pm-hint">登录后可上传插件、管理账号；管理员可进入审核台。</p>
+    <p id="authSub" class="pm-hint">登录后可上传插件、管理账号。</p>
     <div class="pm-turnstile-wrap">
       <div id="turnstileBox" class="pm-turnstile" aria-label="人机验证"></div>
       <span id="turnstileState" class="pm-turnstile-hint">正在加载人机验证…</span>
@@ -207,9 +204,16 @@
       <label class="pm-field"><span>密码 *（8-128 位，含字母和数字）</span><input name="password" type="password" autocomplete="new-password" required minlength="8" maxlength="128"></label>
       <label class="pm-field"><span>确认密码 *</span><input name="confirm" type="password" autocomplete="new-password" required maxlength="128"></label>
       <button type="submit" class="pm-btn pm-btn-primary" id="registerBtn">注册并登录</button>
-      <p class="pm-hint">第一个注册的账号会成为安全策略管理员。</p>
-    </form>
+          </form>
     <p id="authError" class="pm-error" role="alert" hidden></p>
+  </div>
+</dialog>
+
+<dialog id="deviceDialog" class="pm-dialog">
+  <div class="pm-dialog-card">
+    <button type="button" class="pm-close" id="deviceClose" aria-label="关闭">×</button>
+    <h2 id="deviceTitle" class="pm-dialog-title">授权 VaIMod 客户端</h2>
+    <div id="deviceBody" class="pm-device" aria-live="polite"></div>
   </div>
 </dialog>
 
@@ -220,6 +224,6 @@
   </div>
 </dialog>
 
-<script type="module" src="./assets/market.js?v=52"></script>
+<script type="module" src="./assets/market.js?v=53"></script>
 </body>
 </html>

@@ -11,10 +11,20 @@ const CRITICAL_PATTERNS = [
   [/\beval\s*\(/, '使用 eval 动态执行代码'],
   [/\bnew\s+Function\s*\(/, '使用 new Function 动态执行代码'],
   [/(^|[^.\w])Function\s*\(/, '使用 Function 构造器动态执行代码'],
+  [/\bconstructor\s*\.\s*constructor\b/, '使用 constructor.constructor 逃逸执行代码'],
+  [/\[\s*['"`](?:eval|Function)['"`]\s*\]/, '以字符串下标方式访问 eval / Function'],
+  [/\b(?:window|globalThis|self|top|parent)\s*\[\s*['"`](?:eval|Function|fetch|XMLHttpRequest)['"`]\s*\]/, '以字符串下标方式访问全局危险 API'],
   [/document\s*\.\s*cookie/, '读取或篡改 document.cookie'],
+  [/\bdocument\s*\.\s*write(?:ln)?\s*\(/, '使用 document.write 写入文档'],
+  [/\b(?:setTimeout|setInterval)\s*\(\s*['"`]/, '向定时器传入字符串代码'],
   [/\bimport\s*\(/, '使用动态 import()'],
+  [/\bimportScripts\s*\(/, '使用 importScripts 加载外部脚本'],
   [/\bWebAssembly\b/, '使用 WebAssembly'],
+  [/\bServiceWorker\b/, '注册 Service Worker'],
   [/\b(?:child_process|require)\s*\(/, '使用 Node 风格 require/child_process'],
+  [/__proto__/, '访问或修改 __proto__（原型污染风险）'],
+  [/\bwindow\s*\.\s*open\s*\(/, '打开新窗口'],
+  [/\b(?:top|parent|opener)\s*\.\s*(?:location|eval|document|fetch)/, '访问顶层窗口对象'],
 ];
 
 const WARN_PATTERNS = [
@@ -24,10 +34,18 @@ const WARN_PATTERNS = [
   [/\bsendBeacon\s*\(/, '使用 sendBeacon 外发数据'],
   [/\b(?:localStorage|sessionStorage|indexedDB)\b/, '直接访问浏览器存储（建议使用 ctx.store）'],
   [/\b(?:atob|btoa)\s*\(/, '使用 Base64 编解码（可能用于混淆）'],
+  [/\b(?:Worker|SharedWorker)\b/, '创建 Web Worker'],
+  [/\bnew\s+Proxy\s*\(|\bObject\s*\.\s*defineProperty\s*\(/, '使用 Proxy / defineProperty 改写对象行为'],
+  [/\b(?:navigator|document|window)\s*\.\s*(?:clipboard|location|history)\b/, '访问浏览器导航 / 剪贴板 / 历史记录 API'],
   [/\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b/, '直接写入 HTML（可能引入 XSS）'],
   [/\bpostMessage\s*\(/, '使用 postMessage 跨窗口通信'],
   [/https?:\/\//, '包含外部 URL（请人工核对目标域名）'],
 ];
+
+function countMatches(code, re) {
+  const m = code.match(re);
+  return m ? m.length : 0;
+}
 
 /** 静态扫描：CRITICAL 直接拒绝提交，WARN 记录在审核报告里供管理员人工判断 */
 export function scanPluginCode(code) {
@@ -39,12 +57,16 @@ export function scanPluginCode(code) {
   for (const [re, msg] of WARN_PATTERNS) {
     if (re.test(code)) warnings.push(msg);
   }
-  return { critical, warnings, scannedAt: Math.floor(Date.now() / 1000) };
+  // 大段十六进制 / Unicode 转义通常用于隐藏真实调用
+  if (countMatches(code, /\\x[0-9a-fA-F]{2}/g) > 24) warnings.push('包含大量 \\x 十六进制转义（可能经过混淆）');
+  if (countMatches(code, /\\u[0-9a-fA-F]{4}/g) > 24) warnings.push('包含大量 \\u Unicode 转义（可能经过混淆）');
+  const level = critical.length > 0 ? 'blocked' : warnings.length > 0 ? 'review' : 'clean';
+  return { critical, warnings, level, scannedAt: Math.floor(Date.now() / 1000) };
 }
 
-export function extractPluginUid(code, fallback) {
-  // 只做保守提取（不执行用户代码）：优先匹配 VaIMod.plugin 内的 id 字段
-  const m = code.match(/\bid\s*:\s*['"]([a-z0-9][a-z0-9_-]{1,47})['"]/);
+export function extractPluginUid(code, fallback = '') {
+  // 只做保守提取（不执行用户代码）：匹配 VaIMod.plugin({ ... id: '...' })
+  const m = /VaIMod\s*\.\s*plugin\s*\(\s*\{[\s\S]{0,4000}?\bid\s*:\s*['"]([a-z0-9][a-z0-9_-]{1,47})['"]/.exec(code);
   return m ? m[1] : fallback;
 }
 
@@ -75,10 +97,8 @@ export function validatePluginSubmission(body) {
   const changelog = cleanString(body.changelog ?? '', 1000);
   const homepage = validateHttpsUrl(body.homepage ?? '', { optional: true });
   const license = cleanString(body.license ?? '', 40);
-  let icon = cleanString(body.icon ?? '', 8);
-  if (icon && !/^[\p{Emoji}\p{Emoji_Presentation}\p{Extended_Pictographic}\w\u4e00-\u9fa5]{1,4}$/u.test(icon)) {
-    icon = '';
-  }
+  let icon = cleanString(body.icon ?? '', 4);
+  if (icon && !/^[A-Za-z0-9\u4e00-\u9fa5]{1,2}$/.test(icon)) icon = '';
   // Logo（插件图标）与封面：均为位图 DataURL，客户端会先压缩到限额内
   const logo = validateImageDataUrl(typeof body.logo === 'string' ? body.logo : '', {
     maxBytes: LOGO_MAX_BYTES,
@@ -148,6 +168,13 @@ export function parseTags(raw) {
 
 export function publicPlugin(row, origin, includeDetail = false) {
   if (!row) return null;
+  let scan = {};
+  try {
+    scan = row.scan_report ? JSON.parse(row.scan_report) : {};
+  } catch {
+    scan = {};
+  }
+  const scanLevel = scan.level || (scan.critical && scan.critical.length ? 'blocked' : scan.warnings && scan.warnings.length ? 'review' : 'clean');
   const out = {
     slug: row.slug,
     pluginId: row.plugin_uid,
@@ -162,13 +189,20 @@ export function publicPlugin(row, origin, includeDetail = false) {
     cover: row.cover || '',
     license: row.license || '',
     homepage: row.homepage || '',
+    sha256: row.live_sha256 || '',
     downloads: Number(row.downloads || 0),
     updatedAt: row.published_at || row.updated_at,
     installUrl: `${origin}/PM/api/plugins/${encodeURIComponent(row.slug)}/plugin.js`,
+    scanLevel,
   };
   if (includeDetail) {
     out.description = row.description || '';
     out.versions = row.versions || [];
+    out.scan = {
+      level: scanLevel,
+      warnings: Array.isArray(scan.warnings) ? scan.warnings : [],
+      scannedAt: scan.scannedAt || null,
+    };
   }
   return out;
 }

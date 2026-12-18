@@ -233,3 +233,15 @@ ext-antitamper.ts 10 种反制方法落地（方法 5 别名 opcode 共用 bucke
   - 心跳 300ms 不再每拍 `emit()`（旧实现使 React 整树以 3.3Hz 重渲染），改为每 20 拍（≈6s）刷一次计数；skin/heartbeat 定时器加 `na.inited` 门控。
   - `enableAll` 在 VaIMod 宿主下默认不接管 `Error.prepareStackTrace`（`l.spoof=false`，可面板手动开启），对齐 VaIMod v45「保持 V8 原生 Error」纪律。
 - 回归：`check` 0 错 0 警、`tsc --noEmit` 通过、插件 `scripts/test-plugin.mjs` 105/105、VaIMod 全量探针（guard 12 / ext 47 / antitamper 19 / tostring 26 / hardlock 15 / sideeffect 9 / hardlock-ab / scene 54 / upload 16 / verify:artifact 23）全过；联跑诊断（jsdom + 真插件 dist + 新构建）engine 经 `ctx.vm` 立即接管、players=3、`Error.prepareStackTrace` 未被改写（hasSpoof=false）、无报错、事件循环延迟 avg≈17ms。
+
+---
+
+## 10. v53：账号门禁 + 设备授权 + 插件集市安全加固 + 去注释/去Emoji（2026-12-18）
+
+- **VaIMod 必须登录**：`src/core/account.ts` 管令牌（`localStorage['vaimod_account_v1']`）与设备授权流；主面板未登录时只渲染 `.svp-authgate` 登录门禁，补丁插件 `unmountPatchPlugins()`、tabs/headless 插件/设置均不渲染。浏览器打开 `https://vaimod.pages.dev/PM/?device=CODE` 登录并确认授权后，客户端轮询 `POST /PM/api/auth/device/token` 拿到一次性 Bearer 令牌。
+- **后端设备授权**：新增 `device_grants` 表（`database/migrations/002_device_grants.sql`），路由 `auth/device/code | token | approve`；`getAuth` / `destroySession` 支持 `Authorization: Bearer`；CORS 仅对 `https://www.ccw.site` / `https://ccw.site` / 本地 8765 回显 Origin；写接口保留同源 + `X-PM-Client: web` 校验。
+- **审核台**：`/PM/` 静态导航不再含审核台链接，仅管理员登录后由 `market.js` 动态加入；新增 `functions/PM/AC/_middleware.js`，非管理员访问 `/PM/AC/*` 直接 302 到 `/PM/#login`。
+- **插件集市安全**：列表/详情返回 `sha256`、`scanLevel`（详情含 `scan.warnings`）；主面板 `MarketPanel.svelte` 安装前校验 SHA-256（详情接口 + `X-Content-SHA256` 响应头）、拒绝 `blocked`、`review` 二次确认、禁止从外部地址安装 `patch` 类型；扫描规则补齐 `constructor.constructor`、字符串下标访问 eval/fetch、`document.write`、字符串定时器、`importScripts`、`__proto__`、`window.open`、`top/parent/opener` 访问及大量 `\x`/`\u` 转义；PBKDF2 迭代 6 万 → 10 万。
+- **默认标签页**：`TABS_SCHEMA_VER = 4`，默认仅启用 `vars` + `ccw`；旧设置迁移一次性关闭 `market`。
+- **去注释 / 去 Emoji**：`public/*.html`、`404.html`、`public/PM/**`、`public/assets/*` 清空 HTML/CSS/JS 注释；插件图标不再接受 Emoji（1–2 个中文/字母/数字），前端回退内联 SVG 或首字。
+- **构建/验证**：`npm run check` 0 错 0 警；`v53` 构建通过；本地 wrangler pages dev 实测设备授权全链路（code → register/login → approve → token → me → logout → me=null）、`/PM/AC` 未登录 302、管理员 200、390px 无横向溢出。

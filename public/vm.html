@@ -5,7 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>VM 钩子 — VaIMod</title>
 <meta name="description" content="VaIMod 获取 VM 的方式：8 个通道、按评分排序（成功率、速度、新鲜度）、3 秒看门狗、7 组反检测钩子。">
-<!-- VaIMod 官网元信息（v49）：主题色 / 社交卡片 / 规范地址。字体走本地系统栈，零第三方请求 -->
 <meta name="theme-color" content="#0d1117">
 <meta name="color-scheme" content="dark light">
 <link rel="canonical" href="https://vaimod.pages.dev/vm">
@@ -19,7 +18,7 @@
 <meta name="twitter:title" content="VM 钩子 — VaIMod">
 <meta name="twitter:description" content="VaIMod 获取 VM 的方式：8 个通道、按评分排序（成功率、速度、新鲜度）、3 秒看门狗、7 组反检测钩子。">
 <script src="./assets/theme-init.js"></script>
-<link rel="stylesheet" href="./assets/site.css?v=52">
+<link rel="stylesheet" href="./assets/site.css?v=53">
 <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
 </head>
 <body>
@@ -56,7 +55,6 @@
   </p>
 </div>
 
-<!-- ============ 八路通道 ============ -->
 <section>
   <div class="sec-head rv"><span class="no">01</span><h2>八路获取通道</h2><span class="hint">6 个轮询 · 2 个事件</span></div>
   <div class="tablewrap rv">
@@ -77,7 +75,6 @@
   <figure class="board rv" style="margin-top:clamp(32px,5vh,52px)">
     <svg viewBox="0 0 1040 260" role="img" aria-label="通道汇入 bridge">
       <g font-size="12">
-        <!-- 左侧通道组 -->
         <text class="bd-faint" x="30" y="36" font-size="11">轮询通道（评分制排名 · 逐个尝试）</text>
         <rect class="bd-box" x="30" y="50" width="270" height="130" rx="2"/>
         <g font-size="11">
@@ -92,12 +89,10 @@
         <rect class="bd-box-ok" x="30" y="228" width="270" height="26" rx="2"/>
         <text class="bd-ok" x="50" y="246" font-size="11">7 bind 劫持 · 8 setter 赋值陷阱</text>
 
-        <!-- 中间桥 -->
         <rect class="bd-box-amber" x="450" y="90" width="180" height="80" rx="2"/>
         <text class="bd-amber" x="540" y="124" text-anchor="middle" font-size="14">bridge</text>
         <text class="bd-faint" x="540" y="148" text-anchor="middle" font-size="11">channelStats 实时记账</text>
 
-        <!-- 右侧产物 -->
         <rect class="bd-box" x="780" y="30" width="230" height="60" rx="2"/>
         <text class="bd-ink" x="895" y="55" text-anchor="middle">activeChannel</text>
         <text class="bd-faint" x="895" y="75" text-anchor="middle" font-size="11">当前最优通道</text>
@@ -119,7 +114,6 @@
   </figure>
 </section>
 
-<!-- ============ 评分制 ============ -->
 <section>
   <div class="sec-head rv"><span class="no">02</span><h2>评分制自动选优</h2><span class="hint">评分公式</span></div>
   <p class="lede rv">
@@ -139,7 +133,6 @@ score = (wins + 1) / (tries + 2)        <span class="cm">// Laplace 平滑成功
   </p>
 </section>
 
-<!-- ============ 加固 ============ -->
 <section>
   <div class="sec-head rv"><span class="no">03</span><h2>VM 劫持加固</h2><span class="hint">加固措施</span></div>
   <div class="chain">
@@ -166,7 +159,6 @@ score = (wins + 1) / (tries + 2)        <span class="cm">// Laplace 平滑成功
   </div>
 </section>
 
-<!-- ============ 反检测 ============ -->
 <section>
   <div class="sec-head rv"><span class="no">04</span><h2>反检测七组钩子</h2><span class="hint">条件式伪装</span></div>
   <p class="lede rv">
@@ -190,7 +182,6 @@ score = (wins + 1) / (tries + 2)        <span class="cm">// Laplace 平滑成功
   </div>
 </section>
 
-<!-- ============ 继续阅读 ============ -->
 <section>
   <div class="sec-head rv"><span class="no">→</span><h2>继续阅读</h2></div>
   <div class="cards rv">
@@ -218,6 +209,6 @@ score = (wins + 1) / (tries + 2)        <span class="cm">// Laplace 平滑成功
 
 </div>
 
-<script src="./assets/site.js?v=52" defer></script>
+<script src="./assets/site.js?v=53" defer></script>
 </body>
 </html>

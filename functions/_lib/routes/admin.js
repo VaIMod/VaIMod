@@ -1,7 +1,7 @@
 // 管理员路由：审核插件、上线下架、用户角色 / 封禁、审计日志、概览
 import { ApiError, ok, readJson, assertSameSite, cleanString, parseIntRange } from '../http.js';
 import { requireUser, audit, revokeUserSessions, publicUser, ROLE_RANK } from '../auth.js';
-import { parseTags } from '../plugins.js';
+import { parseTags, scanPluginCode } from '../plugins.js';
 
 function parseScan(raw) {
   try {
@@ -149,6 +149,18 @@ export async function reviewPlugin(ctx, id) {
 
   if (action === 'approve') {
     if (!row.code || !row.version) throw new ApiError(400, '插件缺少有效源码', 'NO_CODE');
+    const rescan = scanPluginCode(row.code);
+    if (rescan.critical.length > 0) {
+      throw new ApiError(422, `上线前复审未通过：${rescan.critical.join('；')}`, 'RESCAN_FAILED');
+    }
+    const uidConflict = await env.DB.prepare(
+      "SELECT slug FROM plugins WHERE plugin_uid = ? AND id != ? AND live_version IS NOT NULL AND status != 'offline' LIMIT 1",
+    )
+      .bind(row.plugin_uid, id)
+      .first();
+    if (uidConflict) {
+      throw new ApiError(409, `插件 id 与其他已上线插件冲突（${uidConflict.slug}），无法上线`, 'PLUGIN_ID_CONFLICT');
+    }
     await env.DB.prepare(
       `INSERT INTO plugin_versions (plugin_id, version, changelog, code, code_sha256, code_size, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)

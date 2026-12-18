@@ -41,10 +41,10 @@ export async function safeEqual(a, b) {
   return diff === 0;
 }
 
-const PBKDF2_ITERATIONS = 60000;
+const PBKDF2_ITERATIONS = 100000;
 
 /**
- * 密码存储：PBKDF2-HMAC-SHA256（基于 SHA-256，随机盐 + 6 万轮迭代）。
+ * 密码存储：PBKDF2-HMAC-SHA256（随机盐 + 10 万轮迭代；旧 6 万轮哈希仍可校验）。
  * 存储格式：pbkdf2_sha256$<iterations>$<saltHex>$<hashHex>
  */
 export async function hashPassword(password) {

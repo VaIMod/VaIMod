@@ -94,15 +94,12 @@ const KEY = 'vaimod_settings_v1';
  * 系统、防火墙、工具、飞书都改为默认关闭（在设置页里随时可开），
  * 因为它们要么是低频运维入口、要么是重型安全组件，不该占默认面板的位置。
  *
- * 1.0.0 起：内置 Tab 固定为「变量 / 云数据 / 插件集市 / 飞书」；
- * 原 v47 内置的「角色(scene)」「脚本(scripts)」已从本体彻底移除（不再内置），
- * 旧设置里的这两个条目会被 isTabId 过滤掉；「插件集市(market)」新增且默认启用。
- * 其余内置 Tab（飞书）默认关闭，可在设置页手动开启。
+ * v4：默认只启用「变量」和「云数据」。插件集市、飞书均为可选标签页，默认关闭，
+ * 可在设置页按需开启。旧版本（tabsVer < 4）中默认开启的插件集市会被一次性关闭。
  */
-const TABS_SCHEMA_VER = 3;
+const TABS_SCHEMA_VER = 4;
 
-/** 默认显示的内置标签页：变量 / 云数据 / 插件集市（飞书默认关闭） */
-const DEFAULT_ENABLED_TABS: ReadonlySet<BuiltinTabId> = new Set(['vars', 'ccw', 'market']);
+const DEFAULT_ENABLED_TABS: ReadonlySet<BuiltinTabId> = new Set(['vars', 'ccw']);
 
 export function defaultTabs(): TabPref[] {
   return ALL_TAB_IDS.map((id) => ({ id, enabled: DEFAULT_ENABLED_TABS.has(id) }));
@@ -136,10 +133,11 @@ function isTabId(x: unknown): x is TabId {
  * （用户拖拽出来的顺序是他花力气调过的，不该被迁移抹掉）。
  * 因为有 `tabsVer` 门控，只跑一次 —— 迁移后用户再手动开回来的选择不会被反复覆盖。
  */
-function migrateTabs(tabs: TabPref[], _ver: unknown): TabPref[] {
-  // 历史版本（v1/v2）里的 scene/scripts 已被 isTabId 过滤；新内置 tab（market）
-  // 由 normalizeSettings 的「补齐缺席内置 Tab」分支以默认值追加。
-  // 这里不再重置其它内置 Tab 的开关，保留用户此前手动开启的飞书等偏好。
+function migrateTabs(tabs: TabPref[], ver: unknown): TabPref[] {
+  const v = typeof ver === 'number' ? ver : 0;
+  if (v < 4) {
+    return tabs.map((t) => (t.id === 'market' ? { ...t, enabled: false } : t));
+  }
   return tabs;
 }
 

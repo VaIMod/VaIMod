@@ -1,14 +1,17 @@
 // Pages Functions API 路由分发（/PM/api/*）
-import { ApiError, fail, json, SECURITY_HEADERS } from './http.js';
+import { ApiError, fail, json, SECURITY_HEADERS, corsHeadersFor } from './http.js';
 import * as authRoutes from './routes/auth.js';
 import * as pluginRoutes from './routes/plugins.js';
 import * as adminRoutes from './routes/admin.js';
 
-function withHeaders(res) {
+function withHeaders(res, cors) {
   if (!(res instanceof Response)) return res;
   const h = res.headers;
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) {
     if (!h.has(k)) h.set(k, v);
+  }
+  if (cors) {
+    for (const [k, v] of Object.entries(cors)) h.set(k, v);
   }
   if (!h.has('X-PM-Api')) h.set('X-PM-Api', '1');
   return res;
@@ -25,7 +28,12 @@ export async function handleApi(ctx) {
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
 
+  const cors = corsHeadersFor(request);
+
   if (method === 'OPTIONS') {
+    if (cors) {
+      return new Response(null, { status: 204, headers: { ...cors, ...SECURITY_HEADERS } });
+    }
     return new Response(null, {
       status: 204,
       headers: {
@@ -77,6 +85,15 @@ export async function handleApi(ctx) {
       } else if (seg[1] === 'password' && seg.length === 2) {
         if (method !== 'POST') return methodNotAllowed();
         res = await authRoutes.changePassword(ctx);
+      } else if (seg[1] === 'device' && seg[2] === 'code' && seg.length === 3) {
+        if (method !== 'POST') return methodNotAllowed();
+        res = await authRoutes.deviceCode(ctx);
+      } else if (seg[1] === 'device' && seg[2] === 'token' && seg.length === 3) {
+        if (method !== 'POST') return methodNotAllowed();
+        res = await authRoutes.deviceToken(ctx);
+      } else if (seg[1] === 'device' && seg[2] === 'approve' && seg.length === 3) {
+        if (method !== 'POST') return methodNotAllowed();
+        res = await authRoutes.deviceApprove(ctx);
       } else {
         res = fail(404, '接口不存在', 'NOT_FOUND');
       }
@@ -136,12 +153,12 @@ export async function handleApi(ctx) {
     } else {
       res = fail(404, '接口不存在', 'NOT_FOUND');
     }
-    return withHeaders(res);
+    return withHeaders(res, cors);
   } catch (err) {
     if (err instanceof ApiError) {
-      return withHeaders(fail(err.status, err.message, err.code));
+      return withHeaders(fail(err.status, err.message, err.code), cors);
     }
     console.error('[vaimod-pm] unhandled', err);
-    return withHeaders(fail(500, '服务器内部错误，请稍后再试', 'INTERNAL'));
+    return withHeaders(fail(500, '服务器内部错误，请稍后再试', 'INTERNAL'), cors);
   }
 }

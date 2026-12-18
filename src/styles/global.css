@@ -3194,3 +3194,246 @@
     animation: none;
   }
 }
+
+/* ============ 登录门禁（VaIModPanel 未登录状态） ============ */
+.svp-authgate {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+  padding: 26px 14px 28px;
+  min-height: 250px;
+  animation: svp-content-in 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.svp-authgate-logo {
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 14px;
+  background: rgba(77, 163, 255, 0.14);
+  border: 1px solid rgba(77, 163, 255, 0.28);
+  color: var(--svp-primary, #4da3ff);
+  margin-bottom: 2px;
+}
+.svp-authgate-logo svg {
+  width: 26px;
+  height: 26px;
+  display: block;
+}
+.svp-authgate-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #e6e8ea;
+}
+.svp-authgate-desc {
+  margin: 0;
+  max-width: 320px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: #9aa3ad;
+}
+.svp-authgate-desc a {
+  color: var(--svp-primary, #4da3ff);
+  text-decoration: none;
+}
+.svp-authgate-desc a:hover {
+  text-decoration: underline;
+}
+.svp-authgate-err {
+  color: #ff8a80;
+}
+.svp-authgate-code {
+  margin: 2px 0;
+  padding: 10px 18px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  font-size: 23px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  line-height: 1.2;
+  color: #e6e8ea;
+  user-select: all;
+  -webkit-user-select: all;
+}
+.svp-authgate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+  max-width: 100%;
+}
+.svp-authgate .svp-authgate-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 16px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  color: #e6e8ea;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    filter 0.15s ease;
+}
+.svp-authgate .svp-authgate-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+.svp-authgate .svp-authgate-btn-primary {
+  background: var(--svp-primary, #4da3ff);
+  border-color: transparent;
+  color: #07131f;
+}
+.svp-authgate .svp-authgate-btn-primary:hover {
+  background: var(--svp-primary, #4da3ff);
+  filter: brightness(1.08);
+}
+.svp-authgate .svp-authgate-btn-ghost {
+  background: transparent;
+  color: #b6bdc6;
+  border-color: rgba(255, 255, 255, 0.18);
+}
+.svp-authgate .svp-authgate-btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #e6e8ea;
+}
+.svp-authgate-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #f0b35c;
+}
+.svp-authgate-foot {
+  margin: 2px 0 0;
+  max-width: 320px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #7f8791;
+}
+@media (max-width: 560px) {
+  .svp-authgate {
+    padding: 20px 10px 22px;
+    gap: 9px;
+  }
+  .svp-authgate-code {
+    font-size: 21px;
+    padding: 9px 14px;
+  }
+  .svp-authgate .svp-authgate-btn {
+    min-height: 40px;
+    padding: 0 15px;
+  }
+}
+
+/* ============ 设置 - 账号卡片 ============ */
+.svp-account-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.svp-account-avatar {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 50%;
+  background: rgba(77, 163, 255, 0.16);
+  border: 1px solid rgba(77, 163, 255, 0.28);
+  color: #9fd0ff;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+}
+.svp-account-avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.svp-account-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.svp-account-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #e6e8ea;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.svp-account-meta {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: #8a9099;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.svp-account-card .svp-account-logout {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+/* 插件集市：安全说明与校验标签 */
+.svp-market-note {
+  margin: -2px 0 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: #7f8791;
+}
+.svp-market-secinfo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.svp-market-sec {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.svp-market-sec.ok {
+  color: #7ee2a1;
+  background: rgba(48, 209, 88, 0.12);
+}
+.svp-market-sec.warn {
+  color: #f0b35c;
+  background: rgba(240, 179, 92, 0.14);
+}

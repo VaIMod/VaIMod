@@ -17,7 +17,17 @@
   import SettingsOverlay from './SettingsOverlay.svelte';
   import PluginTab from './PluginTab.svelte';
   import { pluginRegistry } from '../core/plugin-registry';
-  import { syncPatchPlugins, applyVariableWritePatches } from '../core/plugin-registry';
+  import { syncPatchPlugins, unmountPatchPlugins, applyVariableWritePatches } from '../core/plugin-registry';
+  import { onDestroy } from 'svelte';
+  import {
+    getAccountState,
+    subscribeAccount,
+    verifyAccount,
+    beginDeviceLogin,
+    pollDeviceLogin,
+    signOutAccount,
+    type AccountState,
+  } from '../core/account';
   import type { PluginProjectApi } from '../core/plugins';
   import { isBuiltinTab, pluginIdOfTab, tabLabel } from '../core/settings';
   import { fly } from 'svelte/transition';
@@ -63,6 +73,119 @@
   let errorMsg = $state('');
   let refreshing = $state(false);
   let minimized = $state(true);
+  let account = $state<AccountState>(getAccountState());
+  const authed = $derived(account.status === 'authenticated' && !!account.user);
+  $effect(() => {
+    const off = subscribeAccount(() => {
+      account = getAccountState();
+    });
+    return off;
+  });
+  void verifyAccount();
+
+  let device = $state<{
+    phase: 'idle' | 'loading' | 'waiting' | 'error' | 'denied' | 'expired';
+    userCode: string;
+    verificationUri: string;
+    error: string;
+  }>({ phase: 'idle', userCode: '', verificationUri: '', error: '' });
+  let deviceTimer: ReturnType<typeof setInterval> | undefined;
+  let deviceCode = '';
+  let deviceExpires = 0;
+
+  function stopDeviceTimer() {
+    if (deviceTimer) {
+      clearInterval(deviceTimer);
+      deviceTimer = undefined;
+    }
+  }
+
+  function cancelDeviceLogin() {
+    stopDeviceTimer();
+    deviceCode = '';
+    device = { phase: 'idle', userCode: '', verificationUri: '', error: '' };
+  }
+
+  async function startDeviceLogin() {
+    if (device.phase === 'loading' || device.phase === 'waiting') return;
+    stopDeviceTimer();
+    device = { phase: 'loading', userCode: '', verificationUri: '', error: '' };
+    let popup: Window | null = null;
+    try {
+      popup = window.open('about:blank', '_blank');
+    } catch {
+      popup = null;
+    }
+    try {
+      const info = await beginDeviceLogin();
+      deviceCode = info.deviceCode;
+      deviceExpires = Date.now() + info.expiresIn * 1000;
+      device = { phase: 'waiting', userCode: info.userCode, verificationUri: info.verificationUri, error: '' };
+      if (popup) {
+        try {
+          popup.location.href = info.verificationUri;
+        } catch {
+          /* ignore */
+        }
+      }
+      const tick = async () => {
+        if (!deviceCode) return;
+        if (Date.now() > deviceExpires) {
+          stopDeviceTimer();
+          deviceCode = '';
+          device = { ...device, phase: 'expired', error: '授权码已过期，请重新获取' };
+          return;
+        }
+        const r = await pollDeviceLogin(deviceCode);
+        if (r.status === 'approved') {
+          stopDeviceTimer();
+          deviceCode = '';
+          device = { phase: 'idle', userCode: '', verificationUri: '', error: '' };
+        } else if (r.status === 'denied') {
+          stopDeviceTimer();
+          deviceCode = '';
+          device = { ...device, phase: 'denied', error: '已在网页端拒绝授权' };
+        } else if (r.status === 'expired') {
+          stopDeviceTimer();
+          deviceCode = '';
+          device = { ...device, phase: 'expired', error: r.message || '授权码已过期' };
+        } else if (r.status === 'error') {
+          device = { ...device, error: r.message || '网络错误，正在重试' };
+        } else if (device.error) {
+          device = { ...device, error: '' };
+        }
+      };
+      deviceTimer = setInterval(tick, info.interval * 1000);
+      void tick();
+    } catch (e) {
+      if (popup) {
+        try {
+          popup.close();
+        } catch {
+          /* ignore */
+        }
+      }
+      device = { phase: 'error', userCode: '', verificationUri: '', error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
+  async function copyDeviceCode() {
+    try {
+      await navigator.clipboard.writeText(device.userCode);
+      showToast('授权码已复制');
+    } catch {
+      showToast('复制失败，请手动选择授权码', 'err');
+    }
+  }
+
+  async function handleLogout() {
+    cancelDeviceLogin();
+    showSettings = false;
+    await signOutAccount();
+    showToast('已退出登录');
+  }
+
+  onDestroy(stopDeviceTimer);
   // 一次性读取初始设置（组件级普通值，供 activeTab 初始值；避免 $state 初始表达式互相引用）
   // 传入已安装插件（排除补丁：不注册 Tab）的 Tab 标识：剔除已卸载插件留下的僵尸 Tab、补齐新装插件缺的 Tab
   const bootSettings = loadSettingsFor(
@@ -192,10 +315,12 @@
           p.def.type !== 'patch' && p.enabled && p.def.async.lazy === false && p.def.id !== activeId,
       );
   });
-  // 补丁差量同步：挂载后立即对齐一次；插件安装/卸载/启停（plugVer 变化）后再对齐。
-  // 幂等：已对齐状态下重复调用零副作用（无 DOM 重建、无钩子重注册）。
   $effect(() => {
     void plugVer;
+    if (!authed) {
+      unmountPatchPlugins();
+      return;
+    }
     syncPatchPlugins(patchHost);
   });
 
@@ -1815,6 +1940,7 @@
           VaIMod
         </span>
         <div class="svp-actions">
+          {#if authed}
           <button
             class="svp-icon-btn"
             onclick={importConfig}
@@ -1857,14 +1983,14 @@
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
             </svg>
           </button>
+          {/if}
           <button class="svp-icon-btn" onclick={minimize} aria-label="收起">
             {@html closeIcon}
           </button>
         </div>
       </header>
 
-      <!-- 只剩一个可见 Tab 时整条标签栏没有信息量，直接隐藏让内容更干净 -->
-      {#if visibleTabs.length > 1}
+      {#if authed && visibleTabs.length > 1}
         <div class="svp-tabs">
           {#each visibleTabs as t (t.id)}
             <button
@@ -1882,6 +2008,49 @@
       {/if}
 
       <div bind:this={bodyEl} class="svp-body">
+        {#if !authed}
+          <div class="svp-authgate">
+            <div class="svp-authgate-logo">{@html icon}</div>
+            <h2 class="svp-authgate-title">登录后使用 VaIMod</h2>
+            {#if account.status === 'checking'}
+              <p class="svp-authgate-desc">正在验证登录状态…</p>
+            {:else if account.status === 'error'}
+              <p class="svp-authgate-desc svp-authgate-err">{account.error || '登录状态验证失败'}</p>
+              <div class="svp-authgate-actions">
+                <button class="svp-btn svp-authgate-btn-primary" onclick={() => verifyAccount()}>重试</button>
+                <button class="svp-btn svp-authgate-btn" onclick={startDeviceLogin}>重新登录</button>
+              </div>
+            {:else if device.phase === 'waiting' || device.phase === 'loading'}
+              <p class="svp-authgate-desc">
+                {device.phase === 'loading' ? '正在获取授权码…' : '在打开的授权页面中登录并确认下方授权码。'}
+              </p>
+              {#if device.userCode}
+                <div class="svp-authgate-code" aria-label="设备授权码">{device.userCode}</div>
+                <div class="svp-authgate-actions">
+                  <a class="svp-btn svp-authgate-btn-primary" href={device.verificationUri} target="_blank" rel="noopener noreferrer">打开授权页面</a>
+                  <button class="svp-btn svp-authgate-btn" onclick={copyDeviceCode}>复制授权码</button>
+                  <button class="svp-btn svp-authgate-btn-ghost" onclick={cancelDeviceLogin}>取消</button>
+                </div>
+              {/if}
+              {#if device.error}
+                <p class="svp-authgate-note">{device.error}</p>
+              {/if}
+              <p class="svp-authgate-foot">保持面板打开，授权完成后会自动登录。</p>
+            {:else}
+              <p class="svp-authgate-desc">
+                VaIMod 需要使用 VaIMod 账号登录后才能使用。账号与<a href="https://vaimod.pages.dev/PM/" target="_blank" rel="noopener noreferrer">插件集市</a>、开发者中心通用。
+              </p>
+              {#if device.phase === 'error' || device.phase === 'denied' || device.phase === 'expired'}
+                <p class="svp-authgate-err">{device.error}</p>
+              {/if}
+              <div class="svp-authgate-actions">
+                <button class="svp-btn svp-authgate-btn-primary" onclick={startDeviceLogin}>浏览器登录</button>
+                <a class="svp-btn svp-authgate-btn-ghost" href="https://vaimod.pages.dev/PM/" target="_blank" rel="noopener noreferrer">官网 / 注册</a>
+              </div>
+              <p class="svp-authgate-foot">点击「浏览器登录」会打开授权页面，确认后自动返回。</p>
+            {/if}
+          </div>
+        {:else}
         {#if toast}
           <div class="svp-toast" class:svp-toast-err={toast.kind === 'err'} out:fly={{ y: -8, duration: 140 }}>
             {toast.text}
@@ -2003,16 +2172,19 @@
             {/if}
           </div>
         {/if}
+        {/if}
       </div>
-      <!-- 常驻扩展（async.lazy === false）：headless 实例不产生任何 DOM，
-           放在内容区之外，连接状态变化/标签页切换都不会卸载它们。 -->
+      {#if authed}
       {#each headlessPlugins as hp (hp.def.id)}
         <PluginTab plugin={hp} {variables} {projectApi} {waitVm} {bridge} headless onToast={showToast} onWrite={writeById} />
       {/each}
+      {/if}
       <button class="svp-resize-handle" onmousedown={startResize} aria-label="拖拽调整面板大小"></button>
-      {#if showSettings}
+      {#if authed && showSettings}
         <SettingsOverlay
           {settings}
+          user={account.user}
+          onLogout={handleLogout}
           onChange={onSettingsChange}
           onClose={() => (showSettings = false)}
         />

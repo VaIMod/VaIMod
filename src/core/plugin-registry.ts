@@ -955,3 +955,8 @@ export function syncPatchPlugins(host: PatchHost): void {
     }
   }
 }
+
+/** 停止全部正在运行的补丁插件（退出登录 / 未登录锁定面板时调用） */
+export function unmountPatchPlugins(): void {
+  for (const id of [...patchCleanups.keys()]) stopPatch(id);
+}
