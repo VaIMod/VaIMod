@@ -1,0 +1,110 @@
+name: Turnstile Widgets (inspect / sync)
+
+# 手动工作流：查看与更新 Cloudflare Turnstile 组件配置
+#   action=list  → 打印全部组件的元信息（密钥一律打码）
+#   action=sync  → 把 domains 合并后回写，并按需开启「用户会话 30 分钟内免重复验证」
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'list | sync'
+        required: false
+        default: 'list'
+      domains:
+        description: 'sync 时追加的域名（逗号分隔，会与现有域名合并）'
+        required: false
+        default: ''
+      session_minutes:
+        description: 'sync 时设置的用户会话有效期（分钟，0 表示不改）'
+        required: false
+        default: '30'
+
+jobs:
+  turnstile:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect Turnstile widgets
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ACTION: ${{ inputs.action }}
+          EXTRA_DOMAINS: ${{ inputs.domains }}
+          SESSION_MINUTES: ${{ inputs.session_minutes }}
+          TARGET_SITEKEYS: '0x4AAAAAAG14P2u_lI1qZs7j,0x4AAAAAAG3PVqO4XKjlX1OZ'
+        run: |
+          set -euo pipefail
+          API="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT}/challenges/turnstile/widgets"
+          auth=(-H "Authorization: Bearer ${CF_TOKEN}")
+          curl -sS "$API" "${auth[@]}" > /tmp/widgets.json
+          echo "=== 组件列表（密钥打码） ==="
+          python3 - <<'PY'
+          import json
+          d = json.load(open('/tmp/widgets.json'))
+          print('success:', d.get('success'), 'errors:', d.get('errors'))
+          for w in d.get('result') or []:
+              if w.get('secret'):
+                  w['secret'] = '***(masked)'
+              print(json.dumps(w, ensure_ascii=False))
+          PY
+
+          if [ "$ACTION" != "sync" ]; then
+            echo "action=$ACTION（仅查看，未做任何修改）"
+            exit 0
+          fi
+
+          echo "=== 同步域名与会话有效期 ==="
+          python3 - "$EXTRA_DOMAINS" "$SESSION_MINUTES" <<'PY'
+          import json, os, subprocess, sys
+          extra = [d.strip().lower() for d in (sys.argv[1] or '').split(',') if d.strip()]
+          minutes = int(sys.argv[2] or 0)
+          token = os.environ['CF_TOKEN']
+          account = os.environ['CF_ACCOUNT']
+          targets = [s.strip() for s in os.environ['TARGET_SITEKEYS'].split(',') if s.strip()]
+          base = f"https://api.cloudflare.com/client/v4/accounts/{account}/challenges/turnstile/widgets"
+
+          def api(method, url, body=None):
+              cmd = ['curl', '-sS', '-X', method, url, '-H', f'Authorization: Bearer {token}',
+                     '-H', 'Content-Type: application/json']
+              if body is not None:
+                  cmd += ['--data-binary', json.dumps(body)]
+              out = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+              return json.loads(out)
+
+          listing = api('GET', base)
+          widgets = listing.get('result') or []
+          by_key = {}
+          for w in widgets:
+              by_key[w.get('sitekey')] = w
+
+          for key in targets:
+              w = by_key.get(key)
+              if not w:
+                  print(f'!! 未找到 sitekey {key}，跳过')
+                  continue
+              wid = w.get('id')
+              domains = [d.lower() for d in (w.get('domains') or [])]
+              merged = sorted(set(domains) | set(extra))
+              payload = {k: v for k, v in w.items()
+                         if k not in ('id', 'secret', 'created_on', 'modified_on', 'sitekey')}
+              payload['domains'] = merged
+              if minutes > 0:
+                  # Turnstile 用户会话（免重复验证）字段：按组件实际支持的字段名写入
+                  if 'session_duration' in payload or 'session_duration' in w:
+                      payload['session_duration'] = minutes * 60
+                  elif 'session' in payload or 'session' in w:
+                      s = payload.get('session') or {}
+                      s['enabled'] = True
+                      s['min_seconds'] = minutes * 60
+                      s['max_seconds'] = minutes * 60
+                      payload['session'] = s
+                  else:
+                      payload['session_duration'] = minutes * 60
+              res = api('PUT', f'{base}/{wid}', payload)
+              ok = res.get('success')
+              print(f'PUT {key} -> success={ok} domains={merged}')
+              if not ok:
+                  print('   errors:', json.dumps(res.get('errors'), ensure_ascii=False)[:400])
+              else:
+                  r = res.get('result') or {}
+                  print('   session fields:', {k: v for k, v in r.items() if 'session' in k or k == 'clearance_level'})
+          PY
