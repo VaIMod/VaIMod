@@ -1347,6 +1347,7 @@ function openAnnDialog(ann) {
   form.elements.content.value = ann ? ann.content || '' : '';
   form.elements.kind.value = ann ? ann.kind || 'info' : 'info';
   form.elements.image.value = ann ? ann.image || '' : '';
+  form.elements.imageUrl.value = ann && /^https:///////i.test(String(ann.image || '')) ? ann.image : '';
   form.elements.link.value = ann ? ann.link || '' : '';
   showImagePreview($('annImagePreview'), mediaImgUrl(ann ? ann.image : ''));
   form.elements.active.checked = ann ? !!ann.active : true;
@@ -1398,6 +1399,17 @@ async function submitAnn(e) {
 
 // ---------------- 首页 Banner 管理 ----------------
 
+/** 直接填写图片 URL：仅允许 https */
+function readImageUrlField(input) {
+  const v = String((input && input.value) || '').trim();
+  if (!v) return '';
+  if (!/^https:\/\//i.test(v)) {
+    toast('图片地址必须是 https 开头的链接', 'err');
+    return '';
+  }
+  return v;
+}
+
 /** 上传图片到媒体库，返回媒体 id（服务端存 D1+KV） */
 async function uploadImage(file, kind = 'other') {
   if (!file) return '';
@@ -1431,8 +1443,11 @@ function showImagePreview(box, url) {
   }
   const img = el('img', { class: 'ac-img-preview-img', alt: '', src: url });
   const del = el('button', { type: 'button', class: 'pm-btn pm-btn-sm pm-btn-ghost', onclick: () => {
-    const hidden = box.closest('form').querySelector('input[name="image"]');
+    const form = box.closest('form');
+    const hidden = form && form.querySelector('input[name="image"]');
     if (hidden) hidden.value = '';
+    const urlInput = form && form.querySelector('input[name="imageUrl"]');
+    if (urlInput) urlInput.value = '';
     box.hidden = true;
     clear(box);
   } }, '移除图片');
@@ -1532,6 +1547,7 @@ function openBannerDialog(banner) {
   form.elements.sort.value = banner ? String(banner.sort || 0) : '0';
   form.elements.active.checked = banner ? !!banner.active : true;
   form.elements.image.value = banner ? banner.image || '' : '';
+  form.elements.imageUrl.value = banner && /^https:///////i.test(String(banner.image || '')) ? banner.image : '';
   showImagePreview($('bannerImagePreview'), mediaImgUrl(banner ? banner.image : ''));
   const dlg = $('bannerDialog');
   if (!dlg.open) dlg.showModal();
@@ -2171,10 +2187,21 @@ $('bannerForm').elements.imageFile.addEventListener('change', async (e) => {
   try {
     const id = await uploadImage(file, 'cover');
     $('bannerForm').elements.image.value = id;
+    $('bannerForm').elements.imageUrl.value = '';
     showImagePreview($('bannerImagePreview'), mediaImgUrl(id));
   } catch (err) {
     toast(err.message || '图片上传失败', 'err');
   }
+});
+$('annForm').elements.imageUrl.addEventListener('change', (e) => {
+  const v = readImageUrlField(e.target);
+  $('annForm').elements.image.value = v;
+  showImagePreview($('annImagePreview'), mediaImgUrl(v));
+});
+$('bannerForm').elements.imageUrl.addEventListener('change', (e) => {
+  const v = readImageUrlField(e.target);
+  $('bannerForm').elements.image.value = v;
+  showImagePreview($('bannerImagePreview'), mediaImgUrl(v));
 });
 $('annForm').elements.imageFile.addEventListener('change', async (e) => {
   const file = e.target.files && e.target.files[0];
@@ -2182,6 +2209,7 @@ $('annForm').elements.imageFile.addEventListener('change', async (e) => {
   try {
     const id = await uploadImage(file, 'other');
     $('annForm').elements.image.value = id;
+    $('annForm').elements.imageUrl.value = '';
     showImagePreview($('annImagePreview'), mediaImgUrl(id));
   } catch (err) {
     toast(err.message || '图片上传失败', 'err');

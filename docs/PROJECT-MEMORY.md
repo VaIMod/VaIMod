@@ -315,3 +315,17 @@ ext-antitamper.ts 10 种反制方法落地（方法 5 别名 opcode 共用 bucke
 - **数据库**：新增 `database/migrations/007_banners.sql`（`announcements.image/link` + `banners` 表），线上已通过 `D1 Migrate (manual)` 执行（4 queries / 6 rows written）。
 - **验证**：本地 e2e57 17/17（登录、30 分钟宽免二次登录免 token、管理端上传图片、Banner 增删改查、公开 Banner、公告带图、meta、静态资源）；无头 Edge 截图复核：主站顶栏 1440/1280/1100/1000/768/390 全部单行不换行、移动端菜单可展开、横向溢出 0；集市公告条与内容对齐且带缩略图；官网首页轮播渲染 1–2 张；独立后台首屏即门禁（`ac-gated` + `adminApp` 隐藏 + 侧栏隐藏）且人机验证区正常渲染。
 - **遗留 / 待用户操作**：① CF 控制台给后台组件加域名 `vmacp.pages.dev`、给主站组件确认域名 `vaimod.pages.dev`，并把「用户会话有效期」设为 30 分钟（服务端已有 30 分钟宽免兜底）；② 主站组件对应的 secret 需与 `TURNSTILE_SECRET_KEY` 一致（若 CF Pages 环境变量仍是旧组件密钥，需在 CF 后台更新）；③ 想要我用 API 自动改组件，需给 CI 的 Cloudflare token 增加 Turnstile 读写权限；④ QQ 机器人需在 QQ 开放平台开启群聊/单聊/频道消息权限并拉进测试群，常驻运行（systemd）后才会在群里响应。
+
+
+---
+
+## 15. v59：图片可直接填 URL（插件 Logo/封面/截图 · Banner · 公告配图 · 头像）+ 集市顶栏收尾（2026-12-19）
+
+- **图片 URL 直填**：所有需要图片的地方都支持「上传文件」或「直接填 https 图片地址」二选一：
+  - 后端：`security.js` 新增 `IMAGE_URL_RE` / `validateImageUrl()`（仅 https，最长 500 字符）；`validateAvatar()` 接受 DataURL 或 https 地址；`plugins.js` 的 `validatePluginSubmission()` 允许 logo/cover 为 https、screenshots 为 `md_` id 或 https；`publicPlugin()` 的 `screenshotUrls` 对 https 原样返回（其余拼 `/PM/api/media/<id>`）。
+  - 前端：`common.js` 的 `SAFE_IMAGE_RE` 放行 https，所有渲染的图片加 `referrerpolicy="no-referrer"`；投稿表单新增 `#logoUrl / #coverUrl / #shotUrl`（截图 URL 有「添加」按钮）；个人资料新增头像 URL 输入；后台公告 / Banner 弹窗新增「或填写图片 URL」；`pm.css` 新增 `.pm-url-input` 样式。
+  - CSP：`/PM/*`、vmacp、状态站的 `img-src` 增加 `https:`（图片由**浏览器**直连拉取，服务端不做代理 → 无 SSRF 面；服务端只做协议与长度校验）。
+  - 非法地址（`javascript:` / `data:text/html` / 非 https）一律 400 拒绝。
+- **集市顶栏收尾**：① 移除导航下方的顶部公告横条（用户反馈"突兀的白条"，浅色主题下几乎发白）——公告改为导航「公告」项上的小圆点提示（有新公告时显示），公告页 `/PM/announcements/` 保留；② 「安装 VaIMod」与右侧主题切换器间距加大（导航项间距 6px、导航右内边距 18px、≤1240/1100px 逐档收紧），实测 1440/1280/1100 间距 154px 起。
+- 提交：`08ef1f0`（顶栏 + 公告条）→ `a2a6524`（缓存版本号 v58）→ 本次（URL 图片 + v59 缓存版本号）。
+- 验证：本地 e2e59 10/10（Banner/公告/头像接受 https 外链并原样返回、非法地址拒绝、表单含 URL 输入、CSP 放行 https）；截图确认导航单行、「公告」小圆点、投稿表单填 URL 后预览即时显示外链图。

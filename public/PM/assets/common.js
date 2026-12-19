@@ -292,7 +292,7 @@ export function brandNode(href = 'https://vaimod.pages.dev/') {
   return wrap;
 }
 
-const SAFE_IMAGE_RE = /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/;
+const SAFE_IMAGE_RE = /^(data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}|https:\/\/[^\s"'<>\\]{1,500})$/;
 export function safeImage(s) {
   return typeof s === 'string' && SAFE_IMAGE_RE.test(s) ? s : '';
 }
@@ -301,7 +301,9 @@ export function avatarNode(user, size = 36) {
   const box = el('span', { class: 'pm-avatar', style: `width:${size}px;height:${size}px` });
   const src = user ? safeImage(user.avatar) : '';
   if (src) {
-    box.appendChild(el('img', { src, alt: '', loading: 'lazy' }));
+    const img = el('img', { src, alt: '', loading: 'lazy' });
+    img.referrerPolicy = 'no-referrer';
+    box.appendChild(img);
   } else {
     box.textContent = String((user && (user.displayName || user.username)) || '?').slice(0, 1).toUpperCase();
   }
@@ -319,7 +321,9 @@ export function pluginLogoNode(p, extraClass = '') {
   const src = p ? safeImage(p.logo) : '';
   const box = el('div', { class: `pm-icon${extraClass ? ' ' + extraClass : ''}${src ? ' pm-icon-img' : ''}` });
   if (src) {
-    box.appendChild(el('img', { src, alt: `${p.name || '插件'} Logo`, loading: 'lazy' }));
+    const img = el('img', { src, alt: `${p.name || '插件'} Logo`, loading: 'lazy' });
+    img.referrerPolicy = 'no-referrer';
+    box.appendChild(img);
   } else if (p && typeof p.icon === 'string' && /^[A-Za-z0-9\u4e00-\u9fa5]{1,2}$/.test(p.icon)) {
     box.textContent = p.icon;
   } else {
@@ -331,7 +335,9 @@ export function pluginLogoNode(p, extraClass = '') {
 export function pluginCoverNode(p, cls = 'pm-cover') {
   const src = p ? safeImage(p.cover) : '';
   if (!src) return null;
-  return el('div', { class: cls }, el('img', { src, alt: `${p.name || '插件'} 封面`, loading: 'lazy' }));
+  const img = el('img', { src, alt: `${p.name || '插件'} 封面`, loading: 'lazy' });
+  img.referrerPolicy = 'no-referrer';
+  return el('div', { class: cls }, img);
 }
 
 const MEDAL_SVG =

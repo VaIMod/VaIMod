@@ -294,8 +294,9 @@
           <option value="warn">重要提醒（琥珀色）</option>
         </select>
       </label>
-      <label class="pm-field"><span>配图（可选，≤1MB，PNG / JPEG / WebP / GIF）</span>
+      <label class="pm-field"><span>配图（可选）：上传（≤1MB）或直接填写 https 图片地址</span>
         <input type="file" name="imageFile" accept="image/png,image/jpeg,image/webp,image/gif">
+        <input type="url" name="imageUrl" class="pm-url-input" maxlength="500" placeholder="或填写图片 URL（https://…）">
         <input type="hidden" name="image" value="">
         <div id="annImagePreview" class="ac-img-preview" hidden></div>
       </label>
@@ -319,8 +320,9 @@
       <input type="hidden" name="id" value="">
       <label class="pm-field"><span>标题（可选）</span><input name="title" maxlength="80" placeholder="例如：VaIMod 2.0 上线"></label>
       <label class="pm-field"><span>副标题（可选）</span><input name="subtitle" maxlength="200" placeholder="一句话说明"></label>
-      <label class="pm-field"><span>图片（可选，≤1MB，PNG / JPEG / WebP / GIF）</span>
+      <label class="pm-field"><span>图片（可选）：上传（≤1MB）或直接填写 https 图片地址</span>
         <input type="file" name="imageFile" accept="image/png,image/jpeg,image/webp,image/gif">
+        <input type="url" name="imageUrl" class="pm-url-input" maxlength="500" placeholder="或填写图片 URL（https://…）">
         <input type="hidden" name="image" value="">
         <div id="bannerImagePreview" class="ac-img-preview" hidden></div>
       </label>

@@ -135,6 +135,7 @@
                   <input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp,image/gif">
                   <button type="button" class="pm-btn pm-btn-sm pm-btn-ghost" id="logoClear" hidden>移除</button>
                 </div>
+                <input type="url" id="logoUrl" class="pm-url-input" maxlength="500" placeholder="或直接填写图片 URL（https://…）">
               </div>
               <input type="hidden" name="logo" value="">
             </div>
@@ -147,6 +148,7 @@
                   <input type="file" id="coverFile" accept="image/png,image/jpeg,image/webp,image/gif">
                   <button type="button" class="pm-btn pm-btn-sm pm-btn-ghost" id="coverClear" hidden>移除</button>
                 </div>
+                <input type="url" id="coverUrl" class="pm-url-input" maxlength="500" placeholder="或直接填写图片 URL（https://…）">
               </div>
               <input type="hidden" name="cover" value="">
             </div>
@@ -158,6 +160,10 @@
               <div class="pm-upload-actions">
                 <label class="pm-btn pm-btn-sm pm-btn-ghost pm-file-label">上传截图<input type="file" id="shotFile" accept="image/png,image/jpeg,image/webp,image/gif" multiple></label>
                 <button type="button" id="mediaPickBtn" class="pm-btn pm-btn-sm pm-btn-ghost">从媒体库选择</button>
+              </div>
+              <div class="pm-upload-actions">
+                <input type="url" id="shotUrl" class="pm-url-input" maxlength="500" placeholder="或直接填写截图 URL（https://…）">
+                <button type="button" id="shotUrlAdd" class="pm-btn pm-btn-sm pm-btn-ghost">添加</button>
               </div>
             </div>
             <div id="shotsBox" class="pm-shots-edit" aria-live="polite"></div>

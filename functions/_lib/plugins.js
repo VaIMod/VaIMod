@@ -1,6 +1,6 @@
 // 插件提交校验、静态安全扫描与公共输出形状。
 import { ApiError, cleanString } from './http.js';
-import { SLUG_RE, VERSION_RE, validateHttpsUrl, validateImageDataUrl, sha256Hex, randomToken } from './security.js';
+import { SLUG_RE, VERSION_RE, validateHttpsUrl, validateImageDataUrl, validateImageUrl, IMAGE_URL_RE, sha256Hex, randomToken } from './security.js';
 
 export const LOGO_MAX_BYTES = 64 * 1024;
 export const COVER_MAX_BYTES = 192 * 1024;
@@ -147,21 +147,21 @@ export function validatePluginSubmission(body) {
   let screenshots = [];
   if (Array.isArray(body.screenshots)) {
     screenshots = body.screenshots
-      .map((x) => cleanString(String(x ?? ''), 40))
-      .filter((x) => /^md_[A-Za-z0-9_-]{6,40}$/.test(x));
+      .map((x) => cleanString(String(x ?? ''), 500))
+      .filter((x) => /^md_[A-Za-z0-9_-]{6,40}$/.test(x) || IMAGE_URL_RE.test(x));
   }
   screenshots = [...new Set(screenshots)].slice(0, SCREENSHOT_MAX);
   let icon = cleanString(body.icon ?? '', 4);
   if (icon && !/^[A-Za-z0-9\u4e00-\u9fa5]{1,2}$/.test(icon)) icon = '';
-  // Logo（插件图标）与封面：均为位图 DataURL，客户端会先压缩到限额内
-  const logo = validateImageDataUrl(typeof body.logo === 'string' ? body.logo : '', {
-    maxBytes: LOGO_MAX_BYTES,
-    label: '插件 Logo',
-  });
-  const cover = validateImageDataUrl(typeof body.cover === 'string' ? body.cover : '', {
-    maxBytes: COVER_MAX_BYTES,
-    label: '插件封面',
-  });
+  // Logo（插件图标）与封面：支持上传（位图 DataURL）或直接给 https 图片地址
+  const logoRaw = typeof body.logo === 'string' ? body.logo.trim() : '';
+  const logo = logoRaw.startsWith('data:')
+    ? validateImageDataUrl(logoRaw, { maxBytes: LOGO_MAX_BYTES, label: '插件 Logo' })
+    : validateImageUrl(logoRaw, '插件 Logo');
+  const coverRaw = typeof body.cover === 'string' ? body.cover.trim() : '';
+  const cover = coverRaw.startsWith('data:')
+    ? validateImageDataUrl(coverRaw, { maxBytes: COVER_MAX_BYTES, label: '插件封面' })
+    : validateImageUrl(coverRaw, '插件封面');
 
   let slug = cleanString(body.slug ?? '', 40).toLowerCase();
   if (slug) {
@@ -261,7 +261,8 @@ export function publicPlugin(row, origin, includeDetail = false) {
     demoUrl: row.demo_url || '',
     minVersion: row.min_version || '',
     screenshots: parseList(row.screenshots),
-    screenshotUrls: parseList(row.screenshots).map((id) => `${origin}/PM/api/media/${encodeURIComponent(id)}`),
+    screenshotUrls: parseList(row.screenshots).map((id) =>
+      /^https:\/\//i.test(String(id)) ? String(id) : `${origin}/PM/api/media/${encodeURIComponent(id)}`),
     ratingAvg: Number(row.rating_avg || 0),
     ratingCount: Number(row.rating_count || 0),
     sha256: row.live_sha256 || '',

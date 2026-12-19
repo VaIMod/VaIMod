@@ -278,11 +278,26 @@ export function validateImageDataUrl(v, { maxBytes = 256 * 1024, label = '图片
 }
 
 /** DataURL 头像：仅允许位图 base64，拒绝 SVG（可携带脚本），解码后不超过 256KB */
+/** 外链图片地址：仅允许 https（图片由浏览器直连拉取，服务端不做代理，无 SSRF 面） */
+export const IMAGE_URL_RE = /^https:\/\/[^\s"'<>\\]{1,500}$/;
+
+export function validateImageUrl(v, label = '图片地址') {
+  const s = typeof v === 'string' ? v.trim() : '';
+  if (!s) return '';
+  if (!IMAGE_URL_RE.test(s)) {
+    throw new ApiError(400, `${label}必须是 https 开头的图片地址`, 'BAD_IMAGE_URL');
+  }
+  return s;
+}
+
+/** 头像：支持上传（DataURL）或直接给 https 图片地址 */
 export function validateAvatar(v) {
   if (v === '' || v === null || v === undefined) return null;
-  const out = validateImageDataUrl(v, { maxBytes: MAX_AVATAR_BYTES, label: '头像' });
+  const raw = typeof v === 'string' ? v.trim() : '';
+  if (/^https:\/\//i.test(raw)) return validateImageUrl(raw, '头像');
+  const out = validateImageDataUrl(raw, { maxBytes: MAX_AVATAR_BYTES, label: '头像' });
   if (!/^data:image\/(png|jpeg|jpg|webp|gif);base64,/.test(out)) {
-    throw new ApiError(400, '头像仅支持 PNG / JPEG / WebP / GIF 的 DataURL', 'BAD_AVATAR');
+    throw new ApiError(400, '头像仅支持 PNG / JPEG / WebP / GIF 的 DataURL 或 https 图片地址', 'BAD_AVATAR');
   }
   return out;
 }

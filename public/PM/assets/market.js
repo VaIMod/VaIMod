@@ -1265,7 +1265,9 @@ function renderProfile() {
 
   const uploadRow = el('div', { class: 'pm-avatar-actions' });
   const fileInput = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', class: 'pm-file' });
+  const urlInput = el('input', { type: 'url', maxlength: '500', class: 'pm-url-input', placeholder: '或填写头像 URL（https://…）' });
   uploadRow.appendChild(fileInput);
+  uploadRow.appendChild(urlInput);
   if (state.pendingAvatar !== undefined) {
     uploadRow.append(
       el('span', { class: 'pm-hint pm-pending', text: '新头像待保存' }),
@@ -1276,6 +1278,17 @@ function renderProfile() {
   fields.appendChild(el('div', { class: 'pm-hint', text: '支持 PNG / JPEG / WebP / GIF，自动居中裁剪为 256×256 并压缩到 200KB 内。' }));
   row.appendChild(fields);
   els.profileBox.appendChild(row);
+
+  urlInput.addEventListener('change', () => {
+    const v = readImageUrl(urlInput);
+    if (!v) {
+      urlInput.value = '';
+      return;
+    }
+    state.pendingAvatar = v;
+    renderProfile();
+    toast('头像链接已更新，点击保存资料后生效');
+  });
 
   fileInput.addEventListener('change', async () => {
     const f = fileInput.files && fileInput.files[0];
@@ -1904,6 +1917,37 @@ function renderAssetPreviews() {
   $('coverClear').hidden = !cover;
 }
 
+/** 直接填写图片 URL：仅允许 https */
+function readImageUrl(input) {
+  const v = String((input && input.value) || '').trim();
+  if (!v) return '';
+  if (!/^https:\/\/[^\s"'<>\\]{1,500}$/.test(v)) {
+    toast('图片地址必须是 https 开头的链接', 'err');
+    return '';
+  }
+  return v;
+}
+
+/** 绑定「上传文件 / 直接填 URL」两种来源，互相覆盖 */
+function bindUrlAssetInput(urlId, hiddenName, clearId, label) {
+  const urlInput = $(urlId);
+  if (!urlInput) return;
+  urlInput.addEventListener('input', () => {
+    const v = urlInput.value.trim();
+    if (!v) return;
+    if (!/^https:\/\/[^\s"'<>\\]{1,500}$/.test(v)) return;
+    els.pluginForm.elements[hiddenName].value = v;
+    renderAssetPreviews();
+    saveDraftDebounced();
+  });
+  urlInput.addEventListener('change', () => {
+    const v = readImageUrl(urlInput);
+    els.pluginForm.elements[hiddenName].value = v;
+    renderAssetPreviews();
+    saveDraftDebounced();
+  });
+}
+
 function bindAssetInput(fileId, hiddenName, clearId, opts, label) {
   const input = $(fileId);
   input.addEventListener('change', async () => {
@@ -1923,6 +1967,8 @@ function bindAssetInput(fileId, hiddenName, clearId, opts, label) {
       toast(`正在处理${label}…`);
       const dataUrl = await prepareImage(file, opts);
       els.pluginForm.elements[hiddenName].value = dataUrl;
+      const urlInput = hiddenName === 'logo' ? $('logoUrl') : hiddenName === 'cover' ? $('coverUrl') : null;
+      if (urlInput) urlInput.value = '';
       renderAssetPreviews();
       saveDraftDebounced();
       toast(`${label}已就绪（${Math.ceil(dataUrlBytes(dataUrl) / 1024)}KB）`);
@@ -1934,6 +1980,8 @@ function bindAssetInput(fileId, hiddenName, clearId, opts, label) {
   });
   $(clearId).addEventListener('click', () => {
     els.pluginForm.elements[hiddenName].value = '';
+    const urlInput = hiddenName === 'logo' ? $('logoUrl') : hiddenName === 'cover' ? $('coverUrl') : null;
+    if (urlInput) urlInput.value = '';
     renderAssetPreviews();
     saveDraftDebounced();
   });
@@ -1941,6 +1989,28 @@ function bindAssetInput(fileId, hiddenName, clearId, opts, label) {
 
 bindAssetInput('logoFile', 'logo', 'logoClear', { w: 256, h: 256, mode: 'contain', maxBytes: 64 * 1024 }, 'Logo');
 bindAssetInput('coverFile', 'cover', 'coverClear', { w: 1200, h: 400, mode: 'cover', maxBytes: 192 * 1024 }, '封面');
+bindUrlAssetInput('logoUrl', 'logo', 'logoClear', 'Logo');
+bindUrlAssetInput('coverUrl', 'cover', 'coverClear', '封面');
+
+if ($('shotUrlAdd')) {
+  $('shotUrlAdd').addEventListener('click', () => {
+    const input = $('shotUrl');
+    const v = readImageUrl(input);
+    if (!v) return;
+    const max = state.shotMax || 3;
+    if (state.shots.length >= max) {
+      toast(`最多 ${max} 张截图`, 'err');
+      return;
+    }
+    if (state.shots.includes(v)) return;
+    state.shots.push(v);
+    input.value = '';
+    renderShots();
+    renderMediaLib();
+    saveDraftDebounced();
+    toast('截图链接已添加');
+  });
+}
 
 if (els.shotFile) {
   els.shotFile.addEventListener('change', async () => {

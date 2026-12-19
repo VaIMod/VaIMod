@@ -618,3 +618,35 @@ html[data-theme="light"] .pm-ann-success{background:rgba(26,127,55,.08);border-c
   .pm-top-tools{width:auto;margin-left:auto;justify-content:flex-end}
   .pm-autharea{flex-wrap:nowrap;overflow:visible;max-width:none}
 }
+
+/* ===== v58：集市顶栏间距（导航项之间 / 导航与主题切换器之间留足空隙）+ 公告小圆点 ===== */
+.pm-top-in{gap:16px}
+.pm-nav{gap:6px;padding-right:18px}
+.pm-nav a{padding:6px 12px}
+.pm-nav a.pm-nav-new{position:relative}
+.pm-nav a.pm-nav-new::after{
+  content:"";position:absolute;top:5px;right:5px;width:6px;height:6px;border-radius:50%;
+  background:var(--blue);box-shadow:0 0 8px var(--blue-border-strong);
+}
+@media(max-width:1240px){
+  .pm-nav{gap:4px;padding-right:12px}
+  .pm-nav a{padding:5px 9px;font-size:12.5px}
+}
+@media(max-width:1100px){
+  .pm-top-in{gap:12px}
+  .pm-nav{gap:3px;padding-right:10px}
+  .pm-nav a{padding:5px 7px;font-size:12px}
+}
+@media(max-width:1000px){
+  .pm-top-ready .pm-nav{padding-right:0}
+  .pm-nav a.pm-nav-new::after{top:7px;right:7px}
+}
+
+/* ===== v59：图片 URL 直填输入框 ===== */
+.pm-url-input{
+  width:100%;min-width:0;margin-top:6px;height:34px;padding:0 10px;
+  border:1px solid var(--hair-strong);border-radius:9px;
+  background:var(--surface-2);color:var(--ink);font-size:12.5px;font-family:var(--body);
+}
+.pm-url-input::placeholder{color:var(--faint)}
+.pm-url-input:focus{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-wash);outline:none}
