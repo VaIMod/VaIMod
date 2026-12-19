@@ -1,5 +1,5 @@
 -- VaIMod 内容库 Schema（D1: vaimod-content，绑定 DB_CONTENT）
--- 负责：插件、插件版本、插件评价、媒体（截图）资源
+-- 负责：插件、插件版本、插件评价（媒体元数据 v56 起迁至 vaimod-media / DB_MEDIA，旧 media 表仅作遗留读取兼容）
 -- 账号/审计在主库 vaimod-pm（DB），勋章在社交库 vaimod-social（DB_SOCIAL）
 -- 跨库不建外键：owner_id / user_id 存主库用户 id，由应用层关联查询。
 
@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS plugins (
   published_at INTEGER,
   reviewed_by TEXT,
   reviewed_at INTEGER,
+  unlisted INTEGER NOT NULL DEFAULT 0,
   shielded INTEGER NOT NULL DEFAULT 0,
   shield_reason TEXT,
   shielded_by TEXT,
@@ -52,6 +53,7 @@ CREATE INDEX IF NOT EXISTS idx_plugins_owner ON plugins (owner_id);
 CREATE INDEX IF NOT EXISTS idx_plugins_status ON plugins (status);
 CREATE INDEX IF NOT EXISTS idx_plugins_live ON plugins (live_version, published_at);
 CREATE INDEX IF NOT EXISTS idx_plugins_shielded ON plugins (shielded, updated_at);
+CREATE INDEX IF NOT EXISTS idx_plugins_unlisted ON plugins (unlisted, updated_at);
 
 CREATE TABLE IF NOT EXISTS plugin_versions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
