@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>插件制作文档 — VaIMod 插件集市</title>
+<meta name="description" content="VaIMod 插件制作文档：插件结构、VaIMod.plugin 字段、ctx API、安全扫描规则、投稿发布流程与评价体系。">
+<meta name="theme-color" content="#0d1117">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" type="image/svg+xml" href="/assets/logo.svg">
+<script src="/assets/theme-init.js"></script>
+<link rel="stylesheet" href="../assets/pm.css?v=55">
+<style>
+  .doc-wrap{width:100%;max-width:900px;min-width:0;margin:0 auto;padding:28px 20px 60px}
+  .doc-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:22px}
+  .doc-crumb{font-size:12.5px;color:var(--dim)}
+  .doc-crumb a{color:var(--blue)}
+  .doc-title{font-size:30px;font-weight:800;letter-spacing:-.02em;line-height:1.25}
+  .doc-lead{color:var(--dim);font-size:14px;line-height:1.75;margin:8px 0 20px;max-width:76ch}
+  .doc-toc{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:24px}
+  .doc-toc a{padding:5px 11px;border:1px solid var(--hair);border-radius:999px;font-size:12.5px;color:var(--ink-soft-2);background:var(--surface-1)}
+  .doc-toc a:hover{border-color:var(--blue-border);color:var(--blue-hi)}
+  .doc-sec{margin:26px 0;scroll-margin-top:76px}
+  .doc-sec h2{font-size:19px;font-weight:800;margin-bottom:8px;letter-spacing:-.01em}
+  .doc-sec h3{font-size:15px;font-weight:700;margin:14px 0 6px}
+  .doc-sec p,.doc-sec li{font-size:14px;line-height:1.8;color:var(--ink-soft-2);overflow-wrap:break-word}
+  .doc-sec ul,.doc-sec ol{padding-left:22px;margin:6px 0}
+  .doc-sec li{margin:3px 0}
+  .doc-sec code{font-family:var(--mono);font-size:12.5px;padding:1px 5px;border-radius:5px;background:var(--surface-3);border:1px solid var(--hair);color:var(--ink)}
+  .doc-sec :not(pre) > code{overflow-wrap:anywhere;word-break:break-word}
+  .doc-sec pre{font-family:var(--mono);font-size:12.5px;line-height:1.65;padding:13px 15px;border-radius:12px;background:var(--bg-deep);border:1px solid var(--hair);overflow:auto;margin:10px 0;color:var(--ink-soft)}
+  .doc-sec pre code{background:transparent;border:0;padding:0;font-size:inherit}
+  .doc-tablewrap{max-width:100%;overflow-x:auto;margin:10px 0}.doc-table{width:100%;border-collapse:collapse;font-size:13px;margin:0}
+  .doc-table th,.doc-table td{border:1px solid var(--hair);padding:7px 10px;text-align:left;vertical-align:top}
+  .doc-table th{background:var(--surface-3);font-size:12px;color:var(--dim);font-weight:600}
+  .doc-table td{color:var(--ink-soft-2);line-height:1.65}
+  .doc-note{padding:11px 14px;border:1px solid var(--blue-border);border-radius:11px;background:var(--blue-wash);font-size:13px;line-height:1.7;margin:10px 0}
+  .doc-warn{padding:11px 14px;border:1px solid rgba(210,153,34,.42);border-radius:11px;background:rgba(210,153,34,.09);font-size:13px;line-height:1.7;margin:10px 0}
+  .doc-steps{counter-reset:step;display:flex;flex-direction:column;gap:12px;margin:12px 0}
+  .doc-step{position:relative;padding:14px 16px 14px 52px;border:1px solid var(--hair);border-radius:12px;background:var(--surface-1)}
+  .doc-step::before{counter-increment:step;content:counter(step);position:absolute;left:14px;top:14px;width:26px;height:26px;border-radius:8px;background:var(--blue);color:#fff;font-weight:800;font-size:13px;display:flex;align-items:center;justify-content:center}
+  .doc-step h3{margin:0 0 4px;font-size:15px}
+  .doc-btnrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+  @media (max-width:640px){.doc-title{font-size:24px}.doc-wrap{padding:20px 14px 48px}}
+</style>
+</head>
+<body>
+<header class="pm-top">
+  <div class="pm-wrap pm-top-in">
+    <div class="pm-brand"><a href="/PM/" aria-label="VaIMod 插件集市"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="pmlg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4493f8"/><stop offset="1" stop-color="#1f6feb"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#pmlg)"/><path d="M9 10.5 L16 22 L23 10.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="23" cy="10.5" r="2" fill="#fff"/></svg><span class="bt">Va<b>I</b>Mod</span></a><span class="pm-brand-sub">制作文档</span></div>
+    <nav class="pm-nav" aria-label="文档导航">
+      <a href="/PM/">插件集市</a>
+      <a href="/PM/docs/" class="on">制作文档</a>
+      <a href="/PM/tutorial/">制作教程</a>
+      <a href="/PM/#dev">开发者中心</a>
+    </nav>
+    <div class="pm-top-tools">
+      <div class="theme-switch pm-theme-switch" role="group" aria-label="主题">
+        <button type="button" data-theme-set="light" title="浅色" aria-label="浅色主题" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button>
+        <button type="button" data-theme-set="dark" title="深色" aria-label="深色主题" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+        <button type="button" data-theme-set="system" title="跟随系统" aria-label="跟随系统主题" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="doc-wrap">
+  <div class="doc-top">
+    <div class="doc-crumb"><a href="/PM/">插件集市</a> / 制作文档</div>
+    <a class="pm-btn pm-btn-sm pm-btn-primary" href="/PM/#dev">去开发者中心投稿</a>
+  </div>
+  <h1 class="doc-title">VaIMod 插件制作文档</h1>
+  <p class="doc-lead">一个插件就是一个独立的 <code>.js</code> 文件，内部调用 <code>VaIMod.plugin({ ... })</code> 声明自己。安装后它会成为 VaIMod 主面板中的一个标签页（扩展 <code>ext</code>）或一个无界面的安全补丁（<code>patch</code>）。本页覆盖插件结构、字段、运行时 API、安全扫描规则、投稿审核与评价体系。</p>
+
+  <nav class="doc-toc" aria-label="目录">
+    <a href="#quick">最小示例</a>
+    <a href="#type">插件类型</a>
+    <a href="#fields">字段表</a>
+    <a href="#ctx">ctx API</a>
+    <a href="#market">市场元信息</a>
+    <a href="#security">安全扫描</a>
+    <a href="#submit">投稿发布</a>
+    <a href="#review">审核 / 屏蔽 / 评价</a>
+    <a href="#faq">常见问题</a>
+  </nav>
+
+  <section id="quick" class="doc-sec">
+    <h2>1. 最小可运行插件</h2>
+    <p>复制下面代码保存为 <code>hello.plugin.js</code>，在 VaIMod 面板「设置 → 插件 → 上传插件 JS」即可试装；正式分享请到 <a class="pm-link" href="/PM/#dev">开发者中心</a> 投稿。</p>
+    <pre><code>VaIMod.plugin({
+  type: 'ext',
+  id: 'hello',
+  name: '你好',
+  version: '1.0.0',
+  desc: '最小示例：点击按钮计数并保存',
+  html: '&lt;button class="btn"&gt;点我&lt;/button&gt;',
+  css: '.btn { padding: 8px 16px; border-radius: 8px; }',
+  code(ctx) {
+    let n = ctx.store.get('n', 0);
+    const btn = ctx.root.querySelector('.btn');
+    btn.textContent = `点了 ${n} 次`;
+    btn.onclick = () => {
+      n++;
+      btn.textContent = `点了 ${n} 次`;
+      ctx.store.set('n', n);
+      ctx.toast(`已保存：${n}`);
+    };
+  },
+});</code></pre>
+    <div class="doc-note">源码必须包含完整的 <code>VaIMod.plugin({...})</code> 定义，文件大小不超过 300KB；提交时会提取其中的插件 <code>id</code> 作为全局唯一标识，修改 <code>id</code> 等同于发布一个全新插件。</div>
+  </section>
+
+  <section id="type" class="doc-sec">
+    <h2>2. 插件类型（必须在定义开头声明）</h2>
+    <pre><code>VaIMod.plugin({
+  type: 'ext', // 'ext' = 扩展（带标签页）| 'patch' = 安全补丁（无界面）
+  ...
+});</code></pre>
+    <div class="doc-tablewrap"><table class="doc-table">
+      <thead><tr><th>对比项</th><th>扩展 ext</th><th>安全补丁 patch</th></tr></thead>
+      <tbody>
+        <tr><td>定位</td><td>功能扩展，带标签页 UI</td><td>沙盒加固 / 遮罩联动 / 安全模块拦截器</td></tr>
+        <tr><td>界面</td><td>标签栏显示以 <code>name</code> 命名的 Tab</td><td>无标签页，headless 后台运行</td></tr>
+        <tr><td>code 时机</td><td>用户切到对应标签页时执行</td><td>面板挂载后立即执行一次</td></tr>
+        <tr><td>专属能力</td><td><code>ctx.root</code> / <code>html</code> / <code>css</code></td><td><code>ctx.patch.hooks</code> 参与内部管道</td></tr>
+        <tr><td>priority</td><td>无意义</td><td>管道优先级，0–10000，默认 100（越小越先执行）</td></tr>
+      </tbody>
+    </table></div>
+    <h3>补丁管道示例（变量写回拦截）</h3>
+    <pre><code>VaIMod.plugin({
+  type: 'patch',
+  id: 'cloud-guard',
+  name: '云变量写保护',
+  priority: 10,
+  code(ctx) {
+    ctx.patch.hooks.add('variable:write', (value, meta) =&gt; {
+      // meta = { id, name, targetId, isCloud, kind }
+      if (meta.isCloud) return false; // 拒绝云变量写回
+      return value;                   // 或改写值；undefined 表示放行不改
+    });
+  },
+});</code></pre>
+    <ul>
+      <li>每个补丁在每个管道上只能注册一个钩子（重复注册会覆盖旧钩子），全局钩子总数上限 32。</li>
+      <li>钩子连续报错 3 次会自动熔断，不会拖垮写回链路；补丁卸载 / 禁用 / 升级时钩子自动注销。</li>
+    </ul>
+  </section>
+
+  <section id="fields" class="doc-sec">
+    <h2>3. VaIMod.plugin(def) 字段</h2>
+    <div class="doc-tablewrap"><table class="doc-table">
+      <thead><tr><th>字段</th><th>必填</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td><code>type</code></td><td>是</td><td><code>'ext'</code> 或 <code>'patch'</code>（缺省按 <code>ext</code> 兼容旧插件）</td></tr>
+        <tr><td><code>id</code></td><td>是</td><td>全局唯一标识，2–48 位小写字母 / 数字 / <code>-</code> / <code>_</code></td></tr>
+        <tr><td><code>name</code></td><td>是</td><td>标签页标题（或补丁卡片名称）</td></tr>
+        <tr><td><code>version</code></td><td>否</td><td>默认 <code>1.0.0</code>；发新版本必须提升版本号</td></tr>
+        <tr><td><code>author</code> / <code>desc</code></td><td>否</td><td>作者与简介，显示在插件卡片</td></tr>
+        <tr><td><code>html</code> / <code>css</code></td><td>否</td><td>仅扩展：内容区结构/样式；css 自动限定到 <code>#vmp-&lt;id&gt;</code>，不影响其他插件</td></tr>
+        <tr><td><code>code(ctx)</code></td><td>是</td><td>功能代码，可返回清理函数；函数形态或字符串形态均可</td></tr>
+        <tr><td><code>refresh(ctx)</code></td><td>否</td><td>点击面板「刷新」时执行，只做数据重取/重渲染，不要重复订阅</td></tr>
+        <tr><td><code>settingsCss</code> / <code>settings</code></td><td>否</td><td>设置页样式与功能项（自动限定到该插件设置卡片）</td></tr>
+        <tr><td><code>async</code></td><td>否</td><td>异步加载定义：<code>code</code> / <code>waitVm</code> / <code>aspect</code> / <code>load</code> / <code>lazy</code></td></tr>
+        <tr><td><code>market</code></td><td>否</td><td>市场元信息（分类、标签、图标、主页、许可证、最低版本、更新日志、截图）</td></tr>
+        <tr><td><code>extra</code></td><td>否</td><td>任意可序列化 JSON，原样透传到 <code>ctx.extra</code></td></tr>
+      </tbody>
+    </table></div>
+    <h3>异步加载示例</h3>
+    <pre><code>async: {
+  waitVm: true,      // 等待作品变量桥接就绪后再执行 code
+  aspect: 'vars',    // 'vars' 作品变量 | 'cloud' 云数据
+  lazy: true,        // 扩展默认 true：打开标签页才执行；false = 常驻
+  // load: `await fetch('/api/warmup');`,  // 预加载钩子，可 async
+}</code></pre>
+  </section>
+
+  <section id="ctx" class="doc-sec">
+    <h2>4. 运行时 ctx API</h2>
+    <div class="doc-tablewrap"><table class="doc-table">
+      <thead><tr><th>API</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td><code>ctx.root</code></td><td>插件内容区根节点（扩展）</td></tr>
+        <tr><td><code>ctx.store.get(key, def)</code> / <code>set(key, val)</code></td><td>插件私有存储，重开面板不丢失；卸载时清除</td></tr>
+        <tr><td><code>ctx.variables()</code> / <code>ctx.onVariables(fn)</code></td><td>读取作品变量 / 订阅变量变化（返回取消订阅函数，务必在清理函数中调用）</td></tr>
+        <tr><td><code>ctx.settings</code> / <code>ctx.onSettings(fn)</code></td><td>读取与订阅插件设置项</td></tr>
+        <tr><td><code>ctx.toast(msg)</code></td><td>在面板内显示轻提示</td></tr>
+        <tr><td><code>ctx.patch.hooks.add(pipe, fn)</code></td><td>仅补丁：向内建管道注册钩子</td></tr>
+        <tr><td><code>ctx.extra</code></td><td>清单中 <code>extra</code> 字段的原样数据</td></tr>
+      </tbody>
+    </table></div>
+    <div class="doc-note">订阅类 API 请在 <code>code(ctx)</code> 返回的清理函数里取消订阅，避免刷新或切页后重复触发。常驻扩展（<code>lazy: false</code>）不注入 DOM，<code>ctx.root</code> 是游离节点，不要依赖元素可见或可测量。</div>
+  </section>
+
+  <section id="market" class="doc-sec">
+    <h2>5. 市场元信息 market</h2>
+    <pre><code>market: {
+  category: '工具',            // 工具 / 变量 / 视觉 / 数据 / 网络 / 安全 / 其他
+  tags: ['变量', '批量'],       // 检索关键词
+  icon: '🧰',                   // emoji 或图片地址
+  homepage: 'https://…',
+  license: 'MIT',
+  minApp: '1.0.0',
+  changelog: '修复 …',
+  screenshots: ['https://…'],
+}</code></pre>
+    <p>在集市投稿时，分类、标签、许可协议、项目主页、源码仓库、在线演示、最低 VaIMod 版本、插件 Logo、封面与截图（最多 3 张）都可以在表单中进一步自定义，并会展示在集市卡片和插件详情页。</p>
+  </section>
+
+  <section id="security" class="doc-sec">
+    <h2>6. 安全扫描规则</h2>
+    <p>每次投稿和上线复审都会执行静态安全扫描，并对 <code>\x</code>、<code>\u</code> 转义序列解码后再复核一遍，防止通过转义绕过。命中以下<b>高危规则</b>会被直接拦截：</p>
+    <ul>
+      <li><code>eval</code>、<code>new Function</code>、<code>Function()</code>、<code>constructor.constructor</code>、<code>['constructor']</code></li>
+      <li>以字符串下标访问 <code>eval</code> / <code>Function</code> / <code>fetch</code> / <code>XMLHttpRequest</code> 等全局危险对象</li>
+      <li><code>document.cookie</code>、<code>document.write</code>、动态 <code>import()</code>、<code>importScripts</code></li>
+      <li><code>WebAssembly</code>、<code>ServiceWorker</code>、Node 风格 <code>require</code> / <code>child_process</code></li>
+      <li><code>__proto__</code> 原型污染、<code>Reflect.construct</code> / <code>Reflect.apply</code></li>
+      <li><code>document.createElement('script'|'iframe'|'object'|'embed')</code>、<code>window.open</code>、访问顶层窗口对象</li>
+      <li>向 <code>setTimeout</code> / <code>setInterval</code> 传入字符串代码</li>
+    </ul>
+    <p>以下行为会触发<b>警告</b>（允许提交，但需要人工审核确认用途）：<code>fetch</code> / <code>XMLHttpRequest</code> / <code>WebSocket</code>、<code>localStorage</code> 等浏览器存储、<code>atob</code>/<code>btoa</code>、<code>innerHTML</code>、<code>new Image()</code>、<code>String.fromCharCode</code>、直接给 <code>location</code> 赋值、以字符串下标访问全局对象、包含外部 URL、以及任何带有 <code>\x</code>/<code>\u</code> 转义的源码。</p>
+    <div class="doc-warn">请使用 <code>ctx.store</code> 保存数据，通过面板提供的接口访问变量；不要读写 Cookie、不要动态拼接并执行字符串代码。</div>
+  </section>
+
+  <section id="submit" class="doc-sec">
+    <h2>7. 投稿与发布流程</h2>
+    <div class="doc-steps">
+      <div class="doc-step"><h3>登录开发者中心</h3><p>在 <a class="pm-link" href="/PM/">插件集市</a> 注册 / 登录后进入页面下方「开发者中心」。</p></div>
+      <div class="doc-step"><h3>填写投稿表单</h3><p>填写名称、版本号（a.b.c）、slug（可选）、分类、标签、许可协议、主页 / 仓库 / 演示链接、最低版本、简介、详细介绍与更新日志；上传 Logo（256×256，≤64KB）、封面（1200×400，≤192KB），并上传最多 3 张截图（自动压缩并存入媒体库）。</p></div>
+      <div class="doc-step"><h3>粘贴或载入源码</h3><p>可直接粘贴源码或选择本地 <code>.js</code> 文件载入。表单会自动保存本地草稿，刷新页面不丢失。</p></div>
+      <div class="doc-step"><h3>提交审核</h3><p>提交后进入管理员审核队列；通过后立即上线并生成可复制的安装 URL：<code>/PM/api/plugins/&lt;slug&gt;/plugin.js</code>。</p></div>
+      <div class="doc-step"><h3>发布新版本</h3><p>在「我的插件」点击「编辑内容」，把版本号提升到新值后提交；审核通过前线上版本继续运行，审核通过后自动切换。</p></div>
+    </div>
+    <div class="doc-note">已上线插件的 <code>slug</code> 与插件 <code>id</code> 不能修改；插件被管理员下架时不能提交新版本，被屏蔽时需先由管理员恢复。</div>
+  </section>
+
+  <section id="review" class="doc-sec">
+    <h2>8. 审核、屏蔽与评价体系</h2>
+    <ul>
+      <li><b>审核</b>：管理员在审核台「插件审核」查看源码、扫描报告、截图与历史版本，可执行通过并上线、驳回（必填原因）、下架、重新上架。</li>
+      <li><b>屏蔽审核 / 回收站</b>：管理员可将违规插件「屏蔽审核」（必填原因），插件立即从集市与下载接口隐藏并进入回收站；可在「屏蔽回收站」筛选查看并一键恢复，操作均写入审计日志。</li>
+      <li><b>插件信息管理</b>：管理员可直接编辑插件名称、简介、分类、标签、链接与介绍，也可彻底删除从未上线过的插件。</li>
+      <li><b>评价系统</b>：登录用户可在插件详情页打 1–5 星并撰写评价（每人对每个插件一条，可修改 / 删除）；插件作者与管理员可以回复评价；管理员可在审核台「评价管理」按评分 / 关键词筛选并删除违规评价，评分自动重算。</li>
+      <li><b>公开主页</b>：点击插件卡片作者名可查看公开主页（角色、勋章、已上线插件）。</li>
+    </ul>
+  </section>
+
+  <section id="faq" class="doc-sec">
+    <h2>9. 常见问题</h2>
+    <h3>提交时提示「插件 id 已被占用」？</h3>
+    <p><code>id</code> 在全局范围内唯一（包含所有已上线 / 待审核插件），请更换一个新的 <code>id</code>。</p>
+    <h3>上传提示「压缩后超过限制」？</h3>
+    <p>Logo、封面、头像和截图都会自动裁剪压缩，建议使用色彩简洁的 PNG / WebP 图片；头像 256×256 ≤200KB、Logo ≤64KB、封面 1200×400 ≤192KB、截图 ≤480KB。</p>
+    <h3>审核通过后集市搜不到？</h3>
+    <p>确认插件状态为「已上线」且未被屏蔽；集市列表有约 20–30 秒缓存，稍等刷新即可。</p>
+    <h3>如何更新已上线的插件？</h3>
+    <p>在「我的插件」中编辑并提升版本号提交，审核通过后自动替换线上版本，历史版本保留在版本记录中。</p>
+    <div class="doc-btnrow">
+      <a class="pm-btn pm-btn-primary" href="/PM/tutorial/">下一步：从零制作教程 →</a>
+      <a class="pm-btn pm-btn-ghost" href="/PM/#dev">打开开发者中心</a>
+    </div>
+  </section>
+</main>
+
+<footer class="pm-foot">
+  <div class="pm-wrap pm-foot-in">
+    <span>© <span id="yr"></span> VaIMod · 插件集市</span>
+    <span class="pm-foot-links">
+      <a href="/PM/">插件集市</a>
+      <a href="/PM/tutorial/">制作教程</a>
+      <a href="https://vaimod.pages.dev/">返回官网</a>
+    </span>
+  </div>
+</footer>
+<script type="module">
+  document.getElementById('yr').textContent = String(new Date().getFullYear());
+</script>
+</body>
+</html>

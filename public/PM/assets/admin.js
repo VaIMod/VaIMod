@@ -22,9 +22,12 @@ const ROLE_RANK = { developer: 1, admin: 2, super_admin: 3, security_admin: 4 };
 
 const PAGES = {
   dashboard: { title: '概览', sub: '站点运行状况与近期动态' },
-  plugins: { title: '插件审核', sub: '审核新插件与版本更新，管理上下线' },
+  plugins: { title: '插件审核', sub: '审核新插件与版本更新，管理上下线、屏蔽回收站与插件信息' },
+  reviews: { title: '评价管理', sub: '插件评分与评价内容管理' },
+  media: { title: '媒体管理', sub: '投稿截图与图片资源' },
   users: { title: '用户管理', sub: '角色、封禁与勋章' },
   medals: { title: '勋章管理', sub: '定义与维护用户勋章' },
+  announcements: { title: '公告管理', sub: '集市顶部公告横幅' },
   audit: { title: '审计日志', sub: '后台敏感操作记录' },
 };
 
@@ -55,6 +58,22 @@ const ACTION_LABELS = {
   'auth.device_deny': '拒绝客户端授权',
   'auth.session_revoke': '下线登录设备',
   'auth.sessions_revoke': '批量下线设备',
+  'plugin.block': '屏蔽插件（回收站）',
+  'plugin.restore': '恢复被屏蔽插件',
+  'plugin.edit': '编辑插件信息',
+  'plugin.delete_admin': '管理员删除插件',
+  'review.create': '发布评价',
+  'review.update': '修改评价',
+  'review.delete': '删除自己的评价',
+  'review.reply': '回复评价',
+  'review.reply_clear': '清除评价回复',
+  'review.remove': '管理员删除评价',
+  'media.upload': '上传媒体',
+  'media.delete': '删除自己的媒体',
+  'media.remove': '管理员删除媒体',
+  'announcement.create': '发布公告',
+  'announcement.update': '编辑公告',
+  'announcement.delete': '删除公告',
 };
 
 const ICONS = {
@@ -70,6 +89,10 @@ const ICONS = {
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 5.8v5.4c0 4.3 2.9 7.6 7 9.8 4.1-2.2 7-5.5 7-9.8V5.8L12 3Z"/><path d="M9 12h6"/></svg>',
   medal:
     '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="5"/><path d="M8.5 13.5 7 21l5-2.5L17 21l-1.5-7.5"/></svg>',
+  star:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.6 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 17l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9L12 3.6Z"/></svg>',
+  image:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="m4.5 17 4.6-4.4 3.4 3.2 2.8-2.6 4.2 3.8"/></svg>',
 };
 
 const state = {
@@ -87,6 +110,18 @@ const state = {
   auditKind: '',
   detailUser: null,
   medalColor: 'blue',
+  reviews: [],
+  reviewQ: '',
+  reviewRating: '',
+  reviewPage: 1,
+  reviewTotal: 0,
+  media: [],
+  mediaQ: '',
+  mediaPage: 1,
+  mediaTotal: 0,
+  anns: [],
+  editPlugin: null,
+  colorsReady: false,
 };
 
 const myRank = () => (state.me ? ROLE_RANK[state.me.role] || 0 : 0);
@@ -172,8 +207,11 @@ function setPage(name) {
   closeMobileNav();
   if (name === 'dashboard') loadOverview();
   else if (name === 'plugins') loadPlugins();
+  else if (name === 'reviews') loadReviews();
+  else if (name === 'media') loadMedia();
   else if (name === 'users') loadUsers();
   else if (name === 'medals') loadMedals();
+  else if (name === 'announcements') loadAnnouncements();
   else if (name === 'audit') loadAudit();
 }
 
@@ -205,6 +243,9 @@ function renderStats(s) {
     { label: '注册用户', value: s.users, icon: 'users', tone: 'blue' },
     { label: '已上线插件', value: s.live, icon: 'box', tone: 'green' },
     { label: '待审核插件', value: s.pending, icon: 'clock', tone: 'amber' },
+    { label: '插件评价', value: s.reviews, icon: 'star', tone: 'amber' },
+    { label: '媒体图片', value: s.media, icon: 'image', tone: 'cyan' },
+    { label: '屏蔽回收站', value: s.shielded, icon: 'shield', tone: 'red' },
     { label: '累计下载', value: s.downloads, icon: 'download', tone: 'cyan' },
     { label: '已封禁账号', value: s.banned, icon: 'shield', tone: 'red' },
     { label: '勋章数量', value: s.medals, icon: 'medal', tone: 'purple' },
@@ -327,7 +368,8 @@ async function loadPlugins() {
   skeletonLines(box, 5);
   try {
     const params = new URLSearchParams();
-    if (state.status) params.set('status', state.status);
+    if (state.status === 'trash') params.set('trash', '1');
+    else if (state.status) params.set('status', state.status);
     if (state.q) params.set('q', state.q);
     const data = await api('/admin/plugins?' + params.toString());
     state.plugins = data.items || [];
@@ -341,10 +383,11 @@ async function loadPlugins() {
 function renderPlugins() {
   const box = $('adminPluginList');
   clear(box);
+  const trash = state.status === 'trash';
   if (!state.plugins.length) {
     box.appendChild(
       el('div', { class: 'ac-empty' },
-        el('p', { text: '当前筛选条件下没有插件' }),
+        el('p', { text: trash ? '回收站为空，没有被屏蔽的插件' : '当前筛选条件下没有插件' }),
       ),
     );
     return;
@@ -354,24 +397,36 @@ function renderPlugins() {
     const head = el('div', { class: 'pm-mini-head' });
     head.append(
       el('span', { class: 'pm-admin-title' }, pluginLogoNode(p, 'pm-icon-sm'), el('strong', { text: p.name })),
-      el('span', { class: `pm-badge pm-badge-${p.status}`, text: statusLabel(p.status) }),
+      el('span', {
+        class: `pm-badge pm-badge-${p.shielded ? 'shielded' : p.status}`,
+        text: p.shielded ? '已屏蔽' : statusLabel(p.status),
+      }),
     );
     card.appendChild(head);
     card.appendChild(
       el('div', { class: 'pm-card-meta', text: `@${p.slug} · 投稿 v${p.version}${p.liveVersion ? ` · 线上 v${p.liveVersion}` : ' · 未上线'} · 作者 ${p.ownerName || p.ownerUsername} · ${p.downloads} 次下载 · ${fmtSize(p.codeSize)}` }),
     );
     card.appendChild(el('p', { class: 'pm-card-desc', text: p.summary }));
-    if (p.rejectReason) card.appendChild(el('p', { class: 'pm-reject', text: `审核备注：${p.rejectReason}` }));
+    if (p.shielded) {
+      card.appendChild(el('p', { class: 'pm-reject', text: `屏蔽原因：${p.shieldReason || '未填写'} · 屏蔽时间 ${fmtTime(p.shieldedAt)}` }));
+    } else if (p.rejectReason) {
+      card.appendChild(el('p', { class: 'pm-reject', text: `审核备注：${p.rejectReason}` }));
+    }
     if (p.scan && p.scan.warnings && p.scan.warnings.length) {
       card.appendChild(el('p', { class: 'pm-hint', text: `扫描提示：${p.scan.warnings.join('；')}` }));
     }
     const btns = el('div', { class: 'pm-mini-btns' });
     btns.appendChild(
-      el('button', { type: 'button', class: 'pm-btn pm-btn-sm pm-btn-primary', onclick: () => openReview(p.id) }, p.status === 'pending' ? '审核' : '查看 / 管理'),
+      el('button', { type: 'button', class: 'pm-btn pm-btn-sm pm-btn-primary', onclick: () => openReview(p.id) }, p.shielded ? '查看 / 恢复' : p.status === 'pending' ? '审核' : '查看 / 管理'),
     );
-    if (p.liveVersion) {
+    if (!p.shielded) {
       btns.appendChild(
-        el('button', { type: 'button', class: 'pm-btn pm-btn-sm', onclick: () => copy(`https://vaimod.pages.dev/PM/api/plugins/${encodeURIComponent(p.slug)}/plugin.js`) }, '复制 URL'),
+        el('button', { type: 'button', class: 'pm-btn pm-btn-sm', onclick: () => openEditPlugin(p) }, '编辑信息'),
+      );
+    }
+    if (p.liveVersion && !p.shielded) {
+      btns.appendChild(
+        el('button', { type: 'button', class: 'pm-btn pm-btn-sm', onclick: () => copy(`${location.origin}/PM/api/plugins/${encodeURIComponent(p.slug)}/plugin.js`) }, '复制 URL'),
       );
     }
     card.appendChild(btns);
@@ -392,7 +447,7 @@ async function openReview(id) {
   const dlg = $('reviewDialog');
   const box = $('reviewContent');
   clear(box);
-  skeletonLines(box, 3);
+  box.appendChild(el('p', { class: 'pm-hint', text: '正在加载插件详情…' }));
   if (!dlg.open) dlg.showModal();
   try {
     const data = await api('/admin/plugins/' + encodeURIComponent(id));
@@ -403,14 +458,37 @@ async function openReview(id) {
     const head = el('div', { class: 'pm-mini-head' });
     head.append(
       el('h2', { class: 'pm-admin-h2' }, pluginLogoNode(p, 'pm-icon-sm'), el('span', { text: p.name })),
-      el('span', { class: `pm-badge pm-badge-${p.status}`, text: statusLabel(p.status) }),
+      el('span', { class: `pm-badge pm-badge-${p.shielded ? 'shielded' : p.status}`, text: p.shielded ? '已屏蔽（回收站）' : statusLabel(p.status) }),
     );
     box.appendChild(head);
-    box.appendChild(el('p', { class: 'pm-hint', text: `ID: ${p.id} · slug: ${p.slug} · 作者: ${p.ownerName || p.ownerUsername} (@${p.ownerUsername})` }));
-    box.appendChild(el('p', { class: 'pm-hint', text: `投稿版本 v${p.version} · 线上版本 ${p.liveVersion ? 'v' + p.liveVersion : '未上线'} · 大小 ${fmtSize(p.codeSize)} · SHA-256 ${p.codeSha256}` }));
+    box.appendChild(el('p', { class: 'pm-hint', text: `ID: ${p.id} · slug: ${p.slug} · 插件 id: ${p.pluginId || '—'} · 作者: ${p.ownerName || p.ownerUsername} (@${p.ownerUsername})` }));
+    box.appendChild(el('p', { class: 'pm-hint', text: `投稿版本 v${p.version} · 线上版本 ${p.liveVersion ? 'v' + p.liveVersion : '未上线'} · 评分 ${Number(p.ratingAvg || 0).toFixed(1)}（${p.ratingCount || 0} 条）· 评价 ${p.reviewCount || 0} · 大小 ${fmtSize(p.codeSize)}` }));
+    box.appendChild(el('p', { class: 'pm-hint pm-mono', text: `SHA-256 ${p.codeSha256}` }));
     box.appendChild(el('p', { class: 'pm-detail-summary', text: p.summary }));
-    box.appendChild(el('p', { class: 'pm-meta-strong', text: `分类：${p.category} · 标签：${(p.tags || []).join(', ') || '无'} · 协议：${p.license || '未声明'}${p.homepage ? ' · 主页：' + p.homepage : ''}` }));
-    if (p.description) box.appendChild(el('div', { class: 'pm-detail-desc', text: p.description }));
+    const infoParts = [`分类：${p.category}`, `标签：${(p.tags || []).join(', ') || '无'}`, `协议：${p.license || '未声明'}`];
+    if (p.minVersion) infoParts.push(`最低 VaIMod v${p.minVersion}`);
+    if (p.homepage) infoParts.push(`主页：${p.homepage}`);
+    if (p.repoUrl) infoParts.push(`仓库：${p.repoUrl}`);
+    if (p.demoUrl) infoParts.push(`演示：${p.demoUrl}`);
+    box.appendChild(el('p', { class: 'pm-meta-strong', text: infoParts.join(' · ') }));
+    if (p.shielded) {
+      box.appendChild(el('p', { class: 'pm-reject', text: `已屏蔽：${p.shieldReason || '未填写原因'} · 操作者 ${p.shieldedBy || '—'} · 时间 ${fmtTime(p.shieldedAt)}` }));
+    }
+    if (p.screenshots && p.screenshots.length) {
+      const gallery = el('div', { class: 'pm-shot-gallery' });
+      p.screenshots.forEach((mid, i) => {
+        gallery.appendChild(
+          el('a', { class: 'pm-shot-thumb', href: `${location.origin}/PM/api/media/${encodeURIComponent(mid)}`, target: '_blank', rel: 'noopener noreferrer', title: `查看截图 ${i + 1}` },
+            el('img', { src: `${location.origin}/PM/api/media/${encodeURIComponent(mid)}`, alt: `截图 ${i + 1}`, loading: 'lazy' }),
+          ),
+        );
+      });
+      box.appendChild(gallery);
+    }
+    if (p.description) {
+      const desc = el('div', { class: 'pm-detail-desc', text: p.description });
+      box.appendChild(desc);
+    }
     if (p.changelog) box.appendChild(el('p', { class: 'pm-hint', text: `更新日志：${p.changelog}` }));
 
     const scan = p.scan || {};
@@ -429,14 +507,33 @@ async function openReview(id) {
     box.appendChild(el('h3', { class: 'pm-detail-sub', text: '源码预览（' + fmtSize(new TextEncoder().encode(p.code || '').length) + '）' }));
     box.appendChild(el('pre', { class: 'pm-code', text: p.code || '' }));
 
-    const noteLabel = el('label', { class: 'pm-field' }, el('span', { text: '审核备注（驳回 / 下架时必填）' }));
-    const note = el('textarea', { rows: '2', maxlength: '500', placeholder: '填写驳回或下架原因' });
+    if (p.versions && p.versions.length) {
+      box.appendChild(el('h3', { class: 'pm-detail-sub', text: '历史版本' }));
+      const ul = el('ul', { class: 'pm-versionlist' });
+      p.versions.slice(0, 10).forEach((v) => {
+        ul.appendChild(el('li', {}, el('b', { text: `v${v.version}` }), el('span', { class: 'pm-hint', text: ` · ${fmtTime(v.created_at)} · ${fmtSize(v.code_size)}` })));
+      });
+      box.appendChild(ul);
+    }
+
+    const noteLabel = el('label', { class: 'pm-field' }, el('span', { text: '审核 / 屏蔽备注（驳回、下架、屏蔽时必填）' }));
+    const note = el('textarea', { rows: '2', maxlength: '500', placeholder: '填写驳回、下架或屏蔽原因' });
     noteLabel.appendChild(note);
     box.appendChild(noteLabel);
 
     const actions = el('div', { class: 'pm-form-actions' });
     const act = async (action, extra = '') => {
-      if (!confirm(`确定执行「${action}」操作？${extra}`)) return;
+      if (action === 'block' && !note.value.trim()) {
+        toast('屏蔽审核需要填写屏蔽原因', 'err');
+        note.focus();
+        return;
+      }
+      if (action === 'reject' && !note.value.trim()) {
+        toast('驳回需要填写驳回原因', 'err');
+        note.focus();
+        return;
+      }
+      if (!confirm(`确定执行「${ACTION_LABELS['plugin.' + action] || action}」操作？${extra}`)) return;
       try {
         await api(`/admin/plugins/${encodeURIComponent(p.id)}/review`, {
           method: 'POST',
@@ -449,22 +546,443 @@ async function openReview(id) {
         toast(err.message || '操作失败', 'err');
       }
     };
-    if (p.status === 'pending' || p.status === 'rejected') {
-      actions.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-primary', onclick: () => act('approve') }, p.liveVersion ? '通过更新并上线' : '通过审核并上线'));
-    }
-    if (p.status !== 'rejected') {
-      actions.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-danger', onclick: () => act('reject', '（备注必填）') }, p.liveVersion ? '驳回本次更新' : '驳回'));
-    }
-    if (p.liveVersion && p.status !== 'offline') {
-      actions.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-danger', onclick: () => act('offline') }, '下架插件'));
-    }
-    if (p.liveVersion && p.status === 'offline') {
-      actions.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-primary', onclick: () => act('online') }, '重新上架'));
+    if (p.shielded) {
+      actions.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-primary', onclick: () => act('restore') }, '恢复插件（移出回收站）'));
+    } else {
+      if (p.status === 'pending' || p.status === 'rejected') {
+        actions.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-primary', onclick: () => act('approve') }, p.liveVersion ? '通过更新并上线' : '通过审核并上线'));
+      }
+      if (p.status !== 'rejected') {
+        actions.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-danger', onclick: () => act('reject', '（备注必填）') }, p.liveVersion ? '驳回本次更新' : '驳回'));
+      }
+      if (p.liveVersion && p.status !== 'offline') {
+        actions.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-danger', onclick: () => act('offline') }, '下架插件'));
+      }
+      if (p.liveVersion && p.status === 'offline') {
+        actions.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-primary', onclick: () => act('online') }, '重新上架'));
+      }
+      actions.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-ghost', onclick: () => openEditPlugin(p) }, '编辑信息'));
+      actions.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-danger', onclick: () => act('block', '（进入回收站，集市立即隐藏，备注必填）') }, '屏蔽审核（进回收站）'));
+      if (myRank() >= ROLE_RANK.super_admin && !p.liveVersion) {
+        actions.appendChild(
+          el('button', {
+            type: 'button',
+            class: 'pm-btn pm-btn-danger',
+            onclick: async () => {
+              if (!confirm(`确定彻底删除插件「${p.name}」？投稿记录、版本与评价会一并删除且无法恢复。`)) return;
+              try {
+                await api('/admin/plugins/' + encodeURIComponent(p.id), { method: 'DELETE' });
+                toast('插件已彻底删除');
+                dlg.close();
+                await Promise.all([loadPlugins(), loadOverview()]);
+              } catch (err) {
+                toast(err.message || '删除失败', 'err');
+              }
+            },
+          }, '彻底删除'),
+        );
+      }
     }
     box.appendChild(actions);
   } catch (err) {
     clear(box);
     box.appendChild(el('p', { class: 'pm-error', text: `加载失败：${err.message || err}` }));
+  }
+}
+
+// ---------------- 插件信息编辑 ----------------
+
+async function ensureMetaOptions() {
+  if (state.colorsReady) return;
+  try {
+    const meta = await api('/meta');
+    const catSel = $('editPluginCategory');
+    clear(catSel);
+    (meta.categories || []).forEach((c) => catSel.appendChild(el('option', { value: c, text: c })));
+    const licSel = $('editPluginLicense');
+    clear(licSel);
+    licSel.appendChild(el('option', { value: '', text: '未声明' }));
+    (meta.licenses || []).forEach((l) => licSel.appendChild(el('option', { value: l, text: l })));
+    state.colorsReady = true;
+  } catch {
+    /* ignore */
+  }
+}
+
+async function openEditPlugin(p) {
+  await ensureMetaOptions();
+  state.editPlugin = p;
+  const form = $('editPluginForm');
+  form.reset();
+  $('editPluginMsg').hidden = true;
+  form.elements.id.value = p.id;
+  $('editPluginTitle').textContent = `编辑插件信息：${p.name}`;
+  const set = (name, v) => {
+    if (form.elements[name]) form.elements[name].value = v || '';
+  };
+  set('name', p.name);
+  set('summary', p.summary);
+  set('tags', (p.tags || []).join(', '));
+  set('license', p.license || '');
+  set('homepage', p.homepage || '');
+  set('repoUrl', p.repoUrl || '');
+  set('demoUrl', p.demoUrl || '');
+  set('minVersion', p.minVersion || '');
+  set('description', p.description || '');
+  set('changelog', p.changelog || '');
+  const cat = $('editPluginCategory');
+  if (p.category && ![...cat.options].some((o) => o.value === p.category)) {
+    cat.appendChild(el('option', { value: p.category, text: p.category }));
+  }
+  cat.value = p.category || '工具';
+  const delBtn = $('editPluginDeleteBtn');
+  delBtn.hidden = !(myRank() >= ROLE_RANK.super_admin && !p.liveVersion);
+  const dlg = $('editPluginDialog');
+  if (!dlg.open) dlg.showModal();
+}
+
+async function submitEditPlugin(e) {
+  e.preventDefault();
+  const form = $('editPluginForm');
+  const msg = $('editPluginMsg');
+  msg.hidden = true;
+  const id = form.elements.id.value;
+  const btn = $('editPluginSaveBtn');
+  btn.disabled = true;
+  try {
+    const body = {
+      name: form.elements.name.value.trim(),
+      summary: form.elements.summary.value.trim(),
+      category: form.elements.category.value,
+      tags: form.elements.tags.value,
+      license: form.elements.license.value,
+      homepage: form.elements.homepage.value.trim(),
+      repoUrl: form.elements.repoUrl.value.trim(),
+      demoUrl: form.elements.demoUrl.value.trim(),
+      minVersion: form.elements.minVersion.value.trim(),
+      description: form.elements.description.value,
+      changelog: form.elements.changelog.value.trim(),
+    };
+    await api('/admin/plugins/' + encodeURIComponent(id), { method: 'PATCH', body });
+    toast('插件信息已更新');
+    $('editPluginDialog').close();
+    await Promise.all([loadPlugins(), loadOverview()]);
+  } catch (err) {
+    msg.hidden = false;
+    msg.textContent = err.message || '保存失败';
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function deleteEditPlugin() {
+  const p = state.editPlugin;
+  if (!p) return;
+  if (!confirm(`确定彻底删除插件「${p.name}」？投稿记录、版本与评价会一并删除且无法恢复。`)) return;
+  try {
+    await api('/admin/plugins/' + encodeURIComponent(p.id), { method: 'DELETE' });
+    toast('插件已彻底删除');
+    $('editPluginDialog').close();
+    await Promise.all([loadPlugins(), loadOverview()]);
+  } catch (err) {
+    toast(err.message || '删除失败', 'err');
+  }
+}
+
+// ---------------- 评价管理 ----------------
+
+async function loadReviews() {
+  const box = $('reviewList');
+  clear(box);
+  box.appendChild(el('div', { class: 'ac-tr ac-th' },
+    el('span', { text: '插件 / 用户' }), el('span', { text: '评分' }), el('span', { text: '评价内容' }), el('span', { text: '时间' }), el('span', { text: '操作' }),
+  ));
+  box.appendChild(el('p', { class: 'pm-hint', style: 'padding:22px;text-align:center', text: '正在加载评价…' }));
+  try {
+    const params = new URLSearchParams();
+    params.set('page', String(state.reviewPage || 1));
+    if (state.reviewQ) params.set('q', state.reviewQ);
+    if (state.reviewRating) params.set('rating', state.reviewRating);
+    const data = await api('/admin/reviews?' + params.toString());
+    state.reviews = data.items || [];
+    state.reviewTotal = Number(data.total || 0);
+    renderReviews();
+  } catch (err) {
+    clear(box);
+    box.appendChild(el('p', { class: 'pm-error', style: 'padding:22px', text: `加载失败：${err.message || err}` }));
+  }
+}
+
+function renderReviews() {
+  const box = $('reviewList');
+  clear(box);
+  box.appendChild(el('div', { class: 'ac-tr ac-th' },
+    el('span', { text: '插件 / 用户' }), el('span', { text: '评分' }), el('span', { text: '评价内容' }), el('span', { text: '时间' }), el('span', { text: '操作' }),
+  ));
+  if (!state.reviews.length) {
+    box.appendChild(el('div', { class: 'ac-empty' }, el('p', { text: '当前条件下没有评价' })));
+    return;
+  }
+  for (const r of state.reviews) {
+    const left = el('div', { class: 'ac-cell', style: 'flex-direction:column;align-items:flex-start;gap:2px' });
+    left.append(
+      el('strong', { class: 'ac-ellipsis', text: r.plugin.name || '（已删除）' }),
+      el('span', { class: 'ac-hint', text: `@${r.user.username || r.user.displayName}${r.user.role ? ` · ${roleLabel(r.user.role)}` : ''}` }),
+    );
+    if (r.plugin.slug) {
+      left.appendChild(el('span', { class: 'ac-action-code', text: `/${r.plugin.slug}` }));
+    }
+    const content = el('div', { class: 'ac-cell', style: 'flex-direction:column;align-items:flex-start;gap:2px' });
+    content.appendChild(el('span', { class: 'ac-review-content', text: r.content || '（仅评分，无文字）' }));
+    if (r.reply) content.appendChild(el('span', { class: 'ac-reply', text: `开发者回复：${r.reply}` }));
+    const acts = el('div', { class: 'ac-cell' });
+    acts.appendChild(
+      el('button', {
+        type: 'button',
+        class: 'pm-btn pm-btn-sm pm-btn-danger',
+        onclick: async () => {
+          if (!confirm(`确定删除 ${r.user.displayName || r.user.username} 对「${r.plugin.name}」的评价？插件评分会重新计算。`)) return;
+          try {
+            await api('/admin/reviews/' + encodeURIComponent(r.id), { method: 'DELETE' });
+            toast('评价已删除');
+            await loadReviews();
+          } catch (err) {
+            toast(err.message || '删除失败', 'err');
+          }
+        },
+      }, '删除评价'),
+    );
+    box.appendChild(
+      el('div', { class: 'ac-tr' },
+        left,
+        el('div', { class: 'ac-cell' }, el('span', { class: 'pm-badge', text: `${r.rating} 星` })),
+        content,
+        el('div', { class: 'ac-cell' }, el('span', { class: 'ac-hint', text: fmtTime(r.updatedAt || r.createdAt) })),
+        acts,
+      ),
+    );
+  }
+  renderPagerInto($('reviewPager'), state.reviewTotal, state.reviewPage, 20, (p) => {
+    state.reviewPage = p;
+    loadReviews();
+  });
+}
+
+function renderPagerInto(box, total, page, limit, onChange) {
+  if (!box) return;
+  clear(box);
+  const pages = Math.max(1, Math.ceil(Number(total || 0) / limit));
+  if (pages <= 1) return;
+  box.append(
+    el('button', { type: 'button', class: 'pm-btn pm-btn-sm', disabled: page <= 1, onclick: () => onChange(page - 1) }, '← 上一页'),
+    el('span', { class: 'pm-pageinfo', text: `第 ${page} / ${pages} 页 · 共 ${total} 条` }),
+    el('button', { type: 'button', class: 'pm-btn pm-btn-sm', disabled: page >= pages, onclick: () => onChange(page + 1) }, '下一页 →'),
+  );
+}
+
+// ---------------- 媒体管理 ----------------
+
+async function loadMedia() {
+  const box = $('mediaGrid');
+  clear(box);
+  box.appendChild(el('p', { class: 'pm-hint', style: 'grid-column:1/-1;text-align:center;padding:22px', text: '正在加载媒体…' }));
+  try {
+    const params = new URLSearchParams();
+    params.set('page', String(state.mediaPage || 1));
+    if (state.mediaQ) params.set('q', state.mediaQ);
+    const data = await api('/admin/media?' + params.toString());
+    state.media = data.items || [];
+    state.mediaTotal = Number(data.total || 0);
+    renderMedia();
+  } catch (err) {
+    clear(box);
+    box.appendChild(el('p', { class: 'pm-error', style: 'grid-column:1/-1;padding:22px', text: `加载失败：${err.message || err}` }));
+  }
+}
+
+function renderMedia() {
+  const box = $('mediaGrid');
+  clear(box);
+  if (!state.media.length) {
+    box.appendChild(el('div', { class: 'ac-empty', style: 'grid-column:1/-1' }, el('p', { text: '没有找到媒体图片' })));
+    return;
+  }
+  for (const m of state.media) {
+    const card = el('div', { class: 'ac-media-card' });
+    card.appendChild(
+      el('a', { class: 'ac-media-thumb', href: m.url, target: '_blank', rel: 'noopener noreferrer', title: '查看原图' },
+        el('img', { src: m.url, alt: m.name || '媒体图片', loading: 'lazy' }),
+      ),
+    );
+    const body = el('div', { class: 'ac-media-body' });
+    body.appendChild(el('div', { class: 'ac-media-name', text: m.name || '未命名', title: m.name || '' }));
+    body.appendChild(el('span', { class: 'ac-hint', text: `${m.kind} · ${fmtSize(m.size)}${m.width && m.height ? ` · ${m.width}×${m.height}` : ''}` }));
+    body.appendChild(el('span', { class: 'ac-hint', text: `上传者 @${m.ownerUsername || '未知'} · ${fmtTime(m.createdAt)}` }));
+    if (m.pluginName) body.appendChild(el('span', { class: 'ac-hint', text: `关联插件：${m.pluginName}` }));
+    const btns = el('div', { class: 'ac-media-btns' });
+    btns.append(
+      el('a', { class: 'pm-btn pm-btn-sm pm-btn-ghost', href: m.url, target: '_blank', rel: 'noopener noreferrer' }, '查看'),
+      el('button', {
+        type: 'button',
+        class: 'pm-btn pm-btn-sm pm-btn-danger',
+        onclick: async () => {
+          if (!confirm(`确定删除图片「${m.name || m.id}」？引用它的插件会同时移除该截图，且无法恢复。`)) return;
+          try {
+            await api('/admin/media/' + encodeURIComponent(m.id), { method: 'DELETE' });
+            toast('图片已删除');
+            await loadMedia();
+          } catch (err) {
+            toast(err.message || '删除失败', 'err');
+          }
+        },
+      }, '删除'),
+    );
+    body.appendChild(btns);
+    card.appendChild(body);
+    box.appendChild(card);
+  }
+  renderPagerInto($('mediaPager'), state.mediaTotal, state.mediaPage, 24, (p) => {
+    state.mediaPage = p;
+    loadMedia();
+  });
+}
+
+// ---------------- 公告管理 ----------------
+
+function fmtLocalInput(ts) {
+  if (!ts) return '';
+  const d = new Date(Number(ts) * 1000);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+async function loadAnnouncements() {
+  const box = $('annList');
+  clear(box);
+  box.appendChild(el('p', { class: 'pm-hint', style: 'padding:22px;text-align:center', text: '正在加载公告…' }));
+  try {
+    const data = await api('/admin/announcements');
+    state.anns = data.items || [];
+    renderAnnouncements();
+  } catch (err) {
+    clear(box);
+    box.appendChild(el('p', { class: 'pm-error', text: `加载失败：${err.message || err}` }));
+  }
+}
+
+function renderAnnouncements() {
+  const box = $('annList');
+  clear(box);
+  if (!state.anns.length) {
+    box.appendChild(
+      el('div', { class: 'ac-empty' },
+        el('p', { text: '还没有公告，点击右上角「新建公告」发布第一条' }),
+      ),
+    );
+    return;
+  }
+  const now = Math.floor(Date.now() / 1000);
+  for (const a of state.anns) {
+    const item = el('div', { class: 'ac-ann-item' });
+    const top = el('div', { class: 'ac-ann-top' });
+    const expired = a.expiresAt && a.expiresAt <= now;
+    const kindLabel = a.kind === 'warn' ? '重要提醒' : a.kind === 'success' ? '好消息' : '普通通知';
+    top.append(
+      el('span', { class: `pm-badge pm-badge-kind-${a.kind}` , text: kindLabel }),
+      el('strong', { class: 'ac-ann-title', text: a.title }),
+      el('span', { class: 'pm-badge ' + (a.active && !expired ? 'pm-badge-published' : 'pm-badge-kind-off'), text: !a.active ? '已停用' : expired ? '已过期' : '展示中' }),
+    );
+    item.appendChild(top);
+    if (a.content) item.appendChild(el('div', { class: 'ac-ann-content', text: a.content }));
+    const meta = el('div', { class: 'ac-ann-meta' });
+    meta.appendChild(el('span', { text: `创建于 ${fmtTime(a.createdAt)}` }));
+    meta.appendChild(el('span', { text: a.expiresAt ? `过期时间 ${fmtTime(a.expiresAt)}` : '长期有效' }));
+    item.appendChild(meta);
+    const btns = el('div', { class: 'ac-ann-btns' });
+    btns.append(
+      el('button', { type: 'button', class: 'pm-btn pm-btn-sm', onclick: () => openAnnDialog(a) }, '编辑'),
+      el('button', {
+        type: 'button',
+        class: 'pm-btn pm-btn-sm pm-btn-ghost',
+        onclick: async () => {
+          try {
+            await api('/admin/announcements/' + encodeURIComponent(a.id), { method: 'PATCH', body: { active: !a.active } });
+            toast(a.active ? '公告已停用' : '公告已启用');
+            await loadAnnouncements();
+          } catch (err) {
+            toast(err.message || '操作失败', 'err');
+          }
+        },
+      }, a.active ? '停用' : '启用'),
+      el('button', {
+        type: 'button',
+        class: 'pm-btn pm-btn-sm pm-btn-danger',
+        onclick: async () => {
+          if (!confirm(`确定删除公告「${a.title}」？`)) return;
+          try {
+            await api('/admin/announcements/' + encodeURIComponent(a.id), { method: 'DELETE' });
+            toast('公告已删除');
+            await loadAnnouncements();
+          } catch (err) {
+            toast(err.message || '删除失败', 'err');
+          }
+        },
+      }, '删除'),
+    );
+    item.appendChild(btns);
+    box.appendChild(item);
+  }
+}
+
+function openAnnDialog(ann) {
+  const form = $('annForm');
+  form.reset();
+  $('annFormMsg').hidden = true;
+  form.elements.id.value = ann ? ann.id : '';
+  $('annDialogTitle').textContent = ann ? `编辑公告：${ann.title}` : '新建公告';
+  form.elements.title.value = ann ? ann.title : '';
+  form.elements.content.value = ann ? ann.content || '' : '';
+  form.elements.kind.value = ann ? ann.kind || 'info' : 'info';
+  form.elements.active.checked = ann ? !!ann.active : true;
+  form.elements.expiresAt.value = ann && ann.expiresAt ? fmtLocalInput(ann.expiresAt) : '';
+  const dlg = $('annDialog');
+  if (!dlg.open) dlg.showModal();
+}
+
+async function submitAnn(e) {
+  e.preventDefault();
+  const form = $('annForm');
+  const msg = $('annFormMsg');
+  msg.hidden = true;
+  const id = form.elements.id.value;
+  const expVal = form.elements.expiresAt.value;
+  const expiresAt = expVal ? Math.floor(new Date(expVal).getTime() / 1000) : null;
+  if (expVal && (!Number.isFinite(expiresAt) || expiresAt === null)) {
+    msg.hidden = false;
+    msg.textContent = '过期时间格式不正确';
+    return;
+  }
+  const body = {
+    title: form.elements.title.value.trim(),
+    content: form.elements.content.value,
+    kind: form.elements.kind.value,
+    active: form.elements.active.checked,
+    expiresAt,
+  };
+  const btn = $('annSaveBtn');
+  btn.disabled = true;
+  try {
+    if (id) await api('/admin/announcements/' + encodeURIComponent(id), { method: 'PATCH', body });
+    else await api('/admin/announcements', { method: 'POST', body });
+    toast(id ? '公告已更新' : '公告已发布');
+    $('annDialog').close();
+    await loadAnnouncements();
+  } catch (err) {
+    msg.hidden = false;
+    msg.textContent = err.message || '保存失败';
+  } finally {
+    btn.disabled = false;
   }
 }
 
@@ -1048,6 +1566,42 @@ $('medalDialog').addEventListener('click', (e) => {
 });
 $('medalForm').addEventListener('submit', submitMedal);
 $('newMedalBtn').addEventListener('click', () => openMedalDialog(null));
+$('annClose').addEventListener('click', () => $('annDialog').close());
+$('annCancelBtn').addEventListener('click', () => $('annDialog').close());
+$('annDialog').addEventListener('click', (e) => {
+  if (e.target === $('annDialog')) $('annDialog').close();
+});
+$('annForm').addEventListener('submit', submitAnn);
+$('newAnnBtn').addEventListener('click', () => openAnnDialog(null));
+
+$('editPluginClose').addEventListener('click', () => $('editPluginDialog').close());
+$('editPluginCancelBtn').addEventListener('click', () => $('editPluginDialog').close());
+$('editPluginDialog').addEventListener('click', (e) => {
+  if (e.target === $('editPluginDialog')) $('editPluginDialog').close();
+});
+$('editPluginForm').addEventListener('submit', submitEditPlugin);
+$('editPluginDeleteBtn').addEventListener('click', deleteEditPlugin);
+
+$('reviewSearchForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  state.reviewQ = $('reviewSearchInput').value.trim();
+  state.reviewPage = 1;
+  loadReviews();
+});
+document.querySelectorAll('#reviewRatingChips .pm-chip').forEach((c) => {
+  c.addEventListener('click', () => {
+    state.reviewRating = c.dataset.rating || '';
+    state.reviewPage = 1;
+    document.querySelectorAll('#reviewRatingChips .pm-chip').forEach((x) => x.classList.toggle('on', x === c));
+    loadReviews();
+  });
+});
+$('mediaSearchForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  state.mediaQ = $('mediaSearchInput').value.trim();
+  state.mediaPage = 1;
+  loadMedia();
+});
 
 document.querySelectorAll('#statusChips .pm-chip').forEach((c) => {
   c.addEventListener('click', () => {

@@ -104,12 +104,36 @@ export async function handleApi(ctx) {
       } else if (seg.length === 3 && (seg[2] === 'plugin.js' || seg[2] === 'download')) {
         if (method !== 'GET' && method !== 'HEAD') return methodNotAllowed();
         res = await pluginRoutes.pluginDownload(ctx, seg[1], ctx.waitUntil ? ctx.waitUntil.bind(ctx) : null);
+      } else if (seg.length === 3 && seg[2] === 'reviews') {
+        if (method === 'GET') res = await pluginRoutes.listReviews(ctx, seg[1]);
+        else if (method === 'POST') res = await pluginRoutes.submitReview(ctx, seg[1]);
+        else return methodNotAllowed();
+      } else if (seg.length === 4 && seg[2] === 'reviews' && seg[3] === 'mine') {
+        if (method !== 'DELETE') return methodNotAllowed();
+        res = await pluginRoutes.deleteMyReview(ctx, seg[1]);
       } else {
         res = fail(404, '接口不存在', 'NOT_FOUND');
       }
+    } else if (seg[0] === 'reviews' && seg.length === 3 && seg[2] === 'reply') {
+      if (method !== 'POST') return methodNotAllowed();
+      res = await pluginRoutes.replyReview(ctx, seg[1]);
+    } else if (seg[0] === 'media' && seg.length === 2) {
+      if (method !== 'GET') return methodNotAllowed();
+      res = await pluginRoutes.getMedia(ctx, seg[1]);
     } else if (seg[0] === 'profile' && seg.length === 2) {
       if (method !== 'GET') return methodNotAllowed();
       res = await pluginRoutes.publicProfile(ctx, seg[1]);
+    } else if (seg[0] === 'dev' && seg[1] === 'media') {
+      if (seg.length === 2) {
+        if (method === 'GET') res = await pluginRoutes.devListMedia(ctx);
+        else if (method === 'POST') res = await pluginRoutes.devUploadMedia(ctx);
+        else return methodNotAllowed();
+      } else if (seg.length === 3) {
+        if (method !== 'DELETE') return methodNotAllowed();
+        res = await pluginRoutes.devDeleteMedia(ctx, seg[2]);
+      } else {
+        res = fail(404, '接口不存在', 'NOT_FOUND');
+      }
     } else if (seg[0] === 'dev' && seg[1] === 'plugins') {
       if (seg.length === 2) {
         if (method === 'GET') res = await pluginRoutes.devList(ctx);
@@ -130,8 +154,10 @@ export async function handleApi(ctx) {
         if (method !== 'GET') return methodNotAllowed();
         res = await adminRoutes.listPlugins(ctx);
       } else if (seg[1] === 'plugins' && seg.length === 3) {
-        if (method !== 'GET') return methodNotAllowed();
-        res = await adminRoutes.getPlugin(ctx, seg[2]);
+        if (method === 'GET') res = await adminRoutes.getPlugin(ctx, seg[2]);
+        else if (method === 'PATCH' || method === 'PUT') res = await adminRoutes.updatePlugin(ctx, seg[2]);
+        else if (method === 'DELETE') res = await adminRoutes.deletePlugin(ctx, seg[2]);
+        else return methodNotAllowed();
       } else if (seg[1] === 'plugins' && seg.length === 4 && seg[3] === 'review') {
         if (method !== 'POST') return methodNotAllowed();
         res = await adminRoutes.reviewPlugin(ctx, seg[2]);
@@ -154,6 +180,26 @@ export async function handleApi(ctx) {
       } else if (seg[1] === 'medals' && seg.length === 3) {
         if (method === 'PATCH' || method === 'PUT') res = await adminRoutes.updateMedal(ctx, seg[2]);
         else if (method === 'DELETE') res = await adminRoutes.deleteMedal(ctx, seg[2]);
+        else return methodNotAllowed();
+      } else if (seg[1] === 'reviews' && seg.length === 2) {
+        if (method !== 'GET') return methodNotAllowed();
+        res = await adminRoutes.listReviews(ctx);
+      } else if (seg[1] === 'reviews' && seg.length === 3) {
+        if (method !== 'DELETE') return methodNotAllowed();
+        res = await adminRoutes.deleteReview(ctx, seg[2]);
+      } else if (seg[1] === 'media' && seg.length === 2) {
+        if (method !== 'GET') return methodNotAllowed();
+        res = await adminRoutes.listMedia(ctx);
+      } else if (seg[1] === 'media' && seg.length === 3) {
+        if (method !== 'DELETE') return methodNotAllowed();
+        res = await adminRoutes.deleteMedia(ctx, seg[2]);
+      } else if (seg[1] === 'announcements' && seg.length === 2) {
+        if (method === 'GET') res = await adminRoutes.listAnnouncements(ctx);
+        else if (method === 'POST') res = await adminRoutes.createAnnouncement(ctx);
+        else return methodNotAllowed();
+      } else if (seg[1] === 'announcements' && seg.length === 3) {
+        if (method === 'PATCH' || method === 'PUT') res = await adminRoutes.updateAnnouncement(ctx, seg[2]);
+        else if (method === 'DELETE') res = await adminRoutes.deleteAnnouncement(ctx, seg[2]);
         else return methodNotAllowed();
       } else if (seg[1] === 'audit' && seg.length === 2) {
         if (method !== 'GET') return methodNotAllowed();

@@ -4,6 +4,9 @@ import { SLUG_RE, VERSION_RE, validateHttpsUrl, validateImageDataUrl, sha256Hex,
 
 export const LOGO_MAX_BYTES = 64 * 1024;
 export const COVER_MAX_BYTES = 192 * 1024;
+export const SCREENSHOT_MAX = 3;
+export const MIN_VERSION_RE = /^\d+\.\d+\.\d+$/;
+export const LICENSE_OPTIONS = ['MIT', 'Apache-2.0', 'GPL-3.0', 'MPL-2.0', 'BSD-3-Clause', 'CC-BY-4.0', 'Proprietary', '其他'];
 
 export const CATEGORIES = ['工具', '变量', '视觉', '数据', '网络', '安全', '其他'];
 
@@ -128,7 +131,26 @@ export function validatePluginSubmission(body) {
 
   const changelog = cleanString(body.changelog ?? '', 1000);
   const homepage = validateHttpsUrl(body.homepage ?? '', { optional: true });
+  const repoUrl = validateHttpsUrl(body.repoUrl ?? body.repo_url ?? '', { optional: true });
+  const demoUrl = validateHttpsUrl(body.demoUrl ?? body.demo_url ?? '', { optional: true });
+  if ((repoUrl || homepage || demoUrl) && [homepage, repoUrl, demoUrl].some((u) => u && u.length > 300)) {
+    throw new ApiError(400, '链接长度不能超过 300 个字符', 'BAD_URL');
+  }
   const license = cleanString(body.license ?? '', 40);
+  if (license && !LICENSE_OPTIONS.includes(license)) {
+    throw new ApiError(400, '许可证不在可选范围内', 'BAD_LICENSE');
+  }
+  const minVersionRaw = cleanString(body.minVersion ?? body.min_version ?? '', 20);
+  if (minVersionRaw && !MIN_VERSION_RE.test(minVersionRaw)) {
+    throw new ApiError(400, '最低 VaIMod 版本格式需为 a.b.c', 'BAD_MIN_VERSION');
+  }
+  let screenshots = [];
+  if (Array.isArray(body.screenshots)) {
+    screenshots = body.screenshots
+      .map((x) => cleanString(String(x ?? ''), 40))
+      .filter((x) => /^md_[A-Za-z0-9_-]{6,40}$/.test(x));
+  }
+  screenshots = [...new Set(screenshots)].slice(0, SCREENSHOT_MAX);
   let icon = cleanString(body.icon ?? '', 4);
   if (icon && !/^[A-Za-z0-9\u4e00-\u9fa5]{1,2}$/.test(icon)) icon = '';
   // Logo（插件图标）与封面：均为位图 DataURL，客户端会先压缩到限额内
@@ -175,7 +197,11 @@ export function validatePluginSubmission(body) {
     logo,
     cover,
     homepage,
+    repoUrl,
+    demoUrl,
     license,
+    minVersion: minVersionRaw,
+    screenshots,
     version,
     changelog,
     slug,
@@ -193,6 +219,15 @@ export function parseTags(raw) {
   try {
     const arr = JSON.parse(raw || '[]');
     return Array.isArray(arr) ? arr.map(String).slice(0, 8) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function parseList(raw, max = 8) {
+  try {
+    const arr = JSON.parse(raw || '[]');
+    return Array.isArray(arr) ? arr.map(String).slice(0, max) : [];
   } catch {
     return [];
   }
@@ -222,6 +257,13 @@ export function publicPlugin(row, origin, includeDetail = false) {
     cover: row.cover || '',
     license: row.license || '',
     homepage: row.homepage || '',
+    repoUrl: row.repo_url || '',
+    demoUrl: row.demo_url || '',
+    minVersion: row.min_version || '',
+    screenshots: parseList(row.screenshots),
+    screenshotUrls: parseList(row.screenshots).map((id) => `${origin}/PM/api/media/${encodeURIComponent(id)}`),
+    ratingAvg: Number(row.rating_avg || 0),
+    ratingCount: Number(row.rating_count || 0),
     sha256: row.live_sha256 || '',
     downloads: Number(row.downloads || 0),
     updatedAt: row.published_at || row.updated_at,

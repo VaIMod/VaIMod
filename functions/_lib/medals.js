@@ -1,6 +1,7 @@
 // 勋章体系：颜色 / 字形校验、公共形状与批量读取
 import { ApiError, cleanString } from './http.js';
 import { randomId } from './security.js';
+import { socialDb } from './db.js';
 
 export const MEDAL_COLORS = ['blue', 'green', 'amber', 'red', 'purple', 'cyan', 'pink', 'slate'];
 export const MEDAL_COLOR_LABELS = {
@@ -68,7 +69,7 @@ export async function listUserMedals(env, userIds) {
   const map = new Map();
   if (!ids.length) return map;
   const placeholders = ids.map(() => '?').join(', ');
-  const rows = await env.DB.prepare(
+  const rows = await socialDb(env).prepare(
     `SELECT um.user_id, m.id, m.name, m.description, m.color, m.glyph, m.sort, um.granted_at
      FROM user_medals um JOIN medals m ON m.id = um.medal_id
      WHERE um.user_id IN (${placeholders})

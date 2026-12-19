@@ -1,7 +1,9 @@
--- VaIMod 插件集市 / 账号与审核系统 Schema（Cloudflare D1 / SQLite）
--- 与 Workers KV 分工：
---   D1  ：权威数据（账号、会话记录、插件元数据与版本源码、审核状态、审计日志）
---   KV  ：会话热缓存、插件线上源码缓存、限流计数、用户信息缓存
+-- VaIMod 插件集市 / 账号与审核系统 Schema（总览；v55 起分三库）
+--   vaimod-pm      (DB)          ：users / sessions / device_grants / audit_logs / announcements
+--   vaimod-content (DB_CONTENT)  ：plugins / plugin_versions / plugin_reviews / media
+--   vaimod-social  (DB_SOCIAL)   ：medals / user_medals
+-- 分库后的独立建表脚本见 database/content.sql、database/social.sql。
+-- 与 Workers KV 分工：KV 负责会话热缓存、插件线上源码缓存、限流计数、用户信息缓存。
 
 PRAGMA foreign_keys = ON;
 
@@ -54,7 +56,11 @@ CREATE TABLE IF NOT EXISTS plugins (
   logo TEXT NOT NULL DEFAULT '',
   cover TEXT NOT NULL DEFAULT '',
   homepage TEXT NOT NULL DEFAULT '',
+  repo_url TEXT NOT NULL DEFAULT '',
+  demo_url TEXT NOT NULL DEFAULT '',
   license TEXT NOT NULL DEFAULT '',
+  min_version TEXT NOT NULL DEFAULT '',
+  screenshots TEXT NOT NULL DEFAULT '[]',
   version TEXT NOT NULL,
   changelog TEXT NOT NULL DEFAULT '',
   code TEXT NOT NULL,
@@ -67,16 +73,23 @@ CREATE TABLE IF NOT EXISTS plugins (
   live_version TEXT,
   live_sha256 TEXT,
   downloads INTEGER NOT NULL DEFAULT 0,
+  rating_avg REAL NOT NULL DEFAULT 0,
+  rating_count INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   published_at INTEGER,
   reviewed_by TEXT,
   reviewed_at INTEGER,
+  shielded INTEGER NOT NULL DEFAULT 0,
+  shield_reason TEXT,
+  shielded_by TEXT,
+  shielded_at INTEGER,
   FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_plugins_owner ON plugins (owner_id);
 CREATE INDEX IF NOT EXISTS idx_plugins_status ON plugins (status);
 CREATE INDEX IF NOT EXISTS idx_plugins_live ON plugins (live_version, published_at);
+CREATE INDEX IF NOT EXISTS idx_plugins_shielded ON plugins (shielded, updated_at);
 
 CREATE TABLE IF NOT EXISTS plugin_versions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -142,3 +155,49 @@ CREATE TABLE IF NOT EXISTS user_medals (
 );
 CREATE INDEX IF NOT EXISTS idx_user_medals_user ON user_medals (user_id);
 CREATE INDEX IF NOT EXISTS idx_user_medals_medal ON user_medals (medal_id);
+
+CREATE TABLE IF NOT EXISTS plugin_reviews (
+  id TEXT PRIMARY KEY,
+  plugin_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+  content TEXT NOT NULL DEFAULT '',
+  reply TEXT NOT NULL DEFAULT '',
+  reply_at INTEGER,
+  reply_by TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE (plugin_id, user_id),
+  FOREIGN KEY (plugin_id) REFERENCES plugins(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_plugin_reviews_plugin ON plugin_reviews (plugin_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_plugin_reviews_user ON plugin_reviews (user_id);
+
+CREATE TABLE IF NOT EXISTS media (
+  id TEXT PRIMARY KEY,
+  owner_id TEXT NOT NULL,
+  plugin_id TEXT,
+  kind TEXT NOT NULL DEFAULT 'screenshot'
+    CHECK (kind IN ('screenshot', 'cover', 'logo', 'other')),
+  name TEXT NOT NULL DEFAULT '',
+  mime TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  width INTEGER NOT NULL DEFAULT 0,
+  height INTEGER NOT NULL DEFAULT 0,
+  data TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_media_owner ON media (owner_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_media_plugin ON media (plugin_id);
+
+CREATE TABLE IF NOT EXISTS announcements (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  content TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'info' CHECK (kind IN ('info', 'warn', 'success')),
+  active INTEGER NOT NULL DEFAULT 1,
+  created_by TEXT,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_announcements_active ON announcements (active, created_at DESC);

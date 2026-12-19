@@ -8,17 +8,22 @@ import {
   statusLabel,
   toast,
   copyText,
-  skeletonCards,
   pluginLogoNode,
   pluginCoverNode,
   currentTheme,
   safeImage,
   medalsRow,
   initialsOf,
+  avatarNode,
+  starsNode,
   API,
 } from './common.js';
 
 const $ = (id) => document.getElementById(id);
+const DRAFT_KEY = 'vaimod_plugin_draft_v1';
+const REMEMBER_KEY = 'vaimod_last_login';
+const ANN_KEY = 'vaimod_ann_dismissed';
+
 const state = {
   me: null,
   meta: null,
@@ -32,16 +37,27 @@ const state = {
   tsWidget: null,
   tsToken: '',
   tsTimer: null,
+  tsMounting: false,
   myPlugins: [],
   editId: '',
   pendingAvatar: undefined,
   sessions: [],
   device: '',
   deviceBusy: false,
+  media: [],
+  mediaLoaded: false,
+  shots: [],
+  shotMax: 3,
+  detailSlug: '',
+  reviewView: null,
+  reviewDraft: { rating: 5, content: '' },
+  replyFor: '',
+  replyText: '',
 };
 
 const els = {
   authArea: $('authArea'),
+  annBanner: $('annBanner'),
   searchForm: $('searchForm'),
   searchInput: $('searchInput'),
   statsRow: $('statsRow'),
@@ -52,12 +68,22 @@ const els = {
   devGate: $('devGate'),
   devContent: $('devContent'),
   profileBox: $('profileBox'),
+  sessionsBox: $('sessionsBox'),
   myPlugins: $('myPlugins'),
   pluginForm: $('pluginForm'),
   pluginFormTitle: $('pluginFormTitle'),
   pluginFormMsg: $('pluginFormMsg'),
+  draftHint: $('draftHint'),
+  clearDraftBtn: $('clearDraftBtn'),
   cancelEditBtn: $('cancelEditBtn'),
   categorySelect: $('categorySelect'),
+  licenseSelect: $('licenseSelect'),
+  shotsBox: $('shotsBox'),
+  shotFile: $('shotFile'),
+  mediaPickBtn: $('mediaPickBtn'),
+  mediaLibBox: $('mediaLibBox'),
+  mediaLibClose: $('mediaLibClose'),
+  mediaLib: $('mediaLib'),
   authDialog: $('authDialog'),
   pluginDialog: $('pluginDialog'),
   authError: $('authError'),
@@ -67,36 +93,68 @@ const els = {
   pluginDetail: $('pluginDetail'),
   deviceDialog: $('deviceDialog'),
   deviceBody: $('deviceBody'),
+  deviceClose: $('deviceClose'),
   sessionsBox: $('sessionsBox'),
   profileDialog: $('profileDialog'),
   profileBody: $('profileBody'),
+  profileClose: $('profileClose'),
 };
 
 $('yr').textContent = String(new Date().getFullYear());
 
-function skeletonGrid(n = 6) {
-  const frag = document.createDocumentFragment();
-  for (let i = 0; i < n; i++) {
-    frag.appendChild(
-      el(
-        'div',
-        { class: 'pm-card pm-skel', 'aria-hidden': 'true' },
-        el('div', { class: 'pm-skel-row' },
-          el('div', { class: 'pm-skel pm-skel-icon' }),
-          el('div', { class: 'pm-skel-col' },
-            el('div', { class: 'pm-skel pm-skel-title' }),
-            el('div', { class: 'pm-skel pm-skel-meta' }),
-          ),
-        ),
-        el('div', { class: 'pm-skel pm-skel-line' }),
-        el('div', { class: 'pm-skel pm-skel-line pm-skel-short' }),
-        el('div', { class: 'pm-skel pm-skel-line pm-skel-short' }),
-        el('div', { class: 'pm-skel pm-skel-btn' }),
-      ),
-    );
-  }
-  return frag;
+function debounce(fn, ms) {
+  let timer = null;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), ms);
+  };
 }
+
+// ---------------- 公告横幅 ----------------
+
+function readDismissedAnn() {
+  try {
+    const raw = localStorage.getItem(ANN_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+function renderAnnouncement() {
+  const box = els.annBanner;
+  if (!box) return;
+  const a = state.meta && state.meta.announcement;
+  clear(box);
+  if (!a) {
+    box.hidden = true;
+    return;
+  }
+  const dismissed = readDismissedAnn();
+  if (dismissed.includes(a.id)) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  box.className = `pm-ann pm-ann-${a.kind || 'info'}`;
+  const text = el('div', { class: 'pm-ann-text' });
+  text.append(el('strong', { text: a.title }));
+  if (a.content) text.append(el('span', { text: a.content }));
+  const close = el('button', { type: 'button', class: 'pm-ann-close', 'aria-label': '关闭公告' }, '×');
+  close.addEventListener('click', () => {
+    const next = [...new Set([...dismissed, a.id])].slice(-20);
+    try {
+      localStorage.setItem(ANN_KEY, JSON.stringify(next));
+    } catch {
+      /* ignore */
+    }
+    box.hidden = true;
+  });
+  box.append(el('span', { class: 'pm-ann-dot', 'aria-hidden': 'true' }), text, close);
+}
+
+// ---------------- 登录 / 注册 ----------------
 
 function renderAuthArea() {
   clear(els.authArea);
@@ -119,7 +177,7 @@ function renderAuthArea() {
   av.appendChild(el('span', { class: 'pm-rolebadge', text: roleLabel(state.me.role) }));
   els.authArea.append(av);
   if (admin) {
-    els.authArea.appendChild(el('a', { class: 'pm-btn pm-btn-ghost pm-btn-sm', href: '/PM/AC' }, '审核台'));
+    els.authArea.appendChild(el('a', { class: 'pm-btn pm-btn-ghost pm-btn-sm', href: '/PM/AC/' }, '审核台'));
   }
   els.authArea.appendChild(
     el('button', { class: 'pm-btn pm-btn-ghost pm-btn-sm', type: 'button', onclick: logout }, '退出'),
@@ -127,7 +185,8 @@ function renderAuthArea() {
 }
 
 function scrollToDev() {
-  document.getElementById('dev').scrollIntoView({ behavior: 'smooth' });
+  const node = document.getElementById('dev');
+  if (node) node.scrollIntoView({ behavior: 'smooth' });
 }
 
 async function logout() {
@@ -139,6 +198,9 @@ async function logout() {
   state.me = null;
   state.pendingAvatar = undefined;
   state.sessions = [];
+  state.myPlugins = [];
+  state.media = [];
+  state.mediaLoaded = false;
   renderAuthArea();
   renderDev();
   toast('已退出登录');
@@ -163,86 +225,81 @@ function resetTurnstile() {
   setTurnstileState('请完成人机验证');
 }
 
-let tsMountSeq = 0;
-
 /**
- * 渲染人机验证组件。组件固定挂在登录/注册弹窗里（不在表单内部），
- * 因此切换标签页时不会跟着隐藏；若 meta 尚未加载完成会先补拉再挂载。
+ * 挂载 Turnstile 人机验证（仅渲染一次，不随主题切换重建，避免黑框闪烁）。
+ * 使用 interaction-only：多数情况下无感通过，仅在需要交互时展示验证框。
  */
 function mountTurnstile() {
   clearTimeout(state.tsTimer);
-  const seq = ++tsMountSeq;
-  const tryMount = async (attempt = 0) => {
-    if (seq !== tsMountSeq) return;
-    if (!els.authDialog.open) return;
+  if (state.tsMounting) return;
+  state.tsMounting = true;
+  let attempts = 0;
+  const tryMount = async () => {
+    if (!els.authDialog.open) {
+      state.tsMounting = false;
+      return;
+    }
     if (!state.meta) {
       try {
         state.meta = await api('/meta');
       } catch {
-        if (seq === tsMountSeq) state.tsTimer = setTimeout(() => tryMount(attempt + 1), 500);
-        return;
+        /* retry below */
       }
-      if (seq !== tsMountSeq) return;
     }
     const siteKey = state.meta && state.meta.siteKey;
     if (!siteKey) {
-      setAuthError('人机验证未配置，暂时无法登录或注册');
+      state.tsMounting = false;
       setTurnstileState('人机验证不可用', 'err');
       return;
     }
     if (!window.turnstile) {
-      if (attempt > 60) {
-        setAuthError('人机验证脚本加载失败，请检查网络后刷新页面');
-        setTurnstileState('加载失败', 'err');
+      attempts += 1;
+      if (attempts > 80) {
+        state.tsMounting = false;
+        setTurnstileState('人机验证加载失败，请刷新页面重试', 'err');
         return;
       }
-      setTurnstileState('正在加载人机验证…');
-      state.tsTimer = setTimeout(() => tryMount(attempt + 1), 250);
+      state.tsTimer = setTimeout(tryMount, 250);
       return;
     }
     if (state.tsWidget !== null) {
-      try {
-        window.turnstile.reset(state.tsWidget);
-      } catch {
-        /* ignore */
-      }
-      state.tsToken = '';
-      setTurnstileState('请完成人机验证');
+      state.tsMounting = false;
+      resetTurnstile();
       return;
     }
     try {
-      els.turnstileBox.innerHTML = '';
-      setTurnstileState('正在加载人机验证…');
+      setTurnstileState('正在验证…');
       state.tsWidget = window.turnstile.render(els.turnstileBox, {
         sitekey: siteKey,
         theme: currentTheme(),
         size: 'flexible',
-        appearance: 'always',
+        appearance: 'interaction-only',
         callback: (token) => {
           state.tsToken = token;
           setAuthError('');
-          setTurnstileState('验证通过', 'ok');
+          setTurnstileState('人机验证已通过', 'ok');
         },
         'expired-callback': () => {
           state.tsToken = '';
-          setTurnstileState('验证已过期，请重新验证', 'err');
+          setTurnstileState('验证已过期，正在重新验证…', 'err');
         },
         'timeout-callback': () => {
           state.tsToken = '';
-          setTurnstileState('验证超时，请重试', 'err');
+          setTurnstileState('验证超时，请重试');
         },
         'error-callback': () => {
           state.tsToken = '';
-          setAuthError('人机验证加载失败，请刷新页面重试');
-          setTurnstileState('加载失败，请刷新重试', 'err');
+          setTurnstileState('人机验证加载失败，请刷新重试', 'err');
         },
       });
     } catch {
       state.tsWidget = null;
-      state.tsTimer = setTimeout(() => tryMount(attempt + 1), 500);
+      state.tsTimer = setTimeout(tryMount, 400);
+      return;
     }
+    state.tsMounting = false;
   };
-  tryMount(0);
+  tryMount();
 }
 
 function setAuthError(msg, kind = '') {
@@ -258,7 +315,11 @@ function setAuthError(msg, kind = '') {
 
 function switchAuthTab(tab) {
   state.authTab = tab === 'register' ? 'register' : 'login';
-  document.querySelectorAll('.pm-auth-tab').forEach((b) => b.classList.toggle('on', b.dataset.authTab === state.authTab));
+  document.querySelectorAll('.pm-auth-tab').forEach((b) => {
+    const on = b.dataset.authTab === state.authTab;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', String(on));
+  });
   els.loginForm.hidden = state.authTab !== 'login';
   els.registerForm.hidden = state.authTab !== 'register';
   $('authTitle').textContent = state.authTab === 'login' ? '登录 VaIMod 账号' : '注册 VaIMod 账号';
@@ -273,11 +334,37 @@ function openAuth(tab = 'login') {
   switchAuthTab(tab);
   if (!els.authDialog.open) els.authDialog.showModal();
   mountTurnstile();
+  if (tab === 'login') {
+    const input = $('loginUsername');
+    if (input && !input.value) setTimeout(() => input.focus(), 30);
+  }
 }
 
 function closeAuth() {
   if (els.authDialog.open) els.authDialog.close();
   clearTimeout(state.tsTimer);
+  setAuthError('');
+}
+
+function rememberLoginName(name, remember) {
+  try {
+    if (remember) localStorage.setItem(REMEMBER_KEY, name);
+    else localStorage.removeItem(REMEMBER_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+function prefillRemembered() {
+  try {
+    const saved = localStorage.getItem(REMEMBER_KEY);
+    if (saved) {
+      const input = $('loginUsername');
+      if (input) input.value = saved;
+    }
+  } catch {
+    /* ignore */
+  }
 }
 
 document.querySelectorAll('.pm-auth-tab').forEach((b) => {
@@ -288,27 +375,84 @@ els.authDialog.addEventListener('close', () => {
   resetTurnstile();
   setAuthError('');
 });
-
-window.addEventListener('vaimod:themechange', () => {
-  if (!els.authDialog.open || state.tsWidget === null) return;
-  try {
-    if (window.turnstile && window.turnstile.remove) window.turnstile.remove(state.tsWidget);
-  } catch {
-    /* ignore */
-  }
-  state.tsWidget = null;
-  state.tsToken = '';
-  els.turnstileBox.innerHTML = '';
-  mountTurnstile();
-});
 els.authDialog.addEventListener('click', (e) => {
   if (e.target === els.authDialog) closeAuth();
 });
+
+document.querySelectorAll('[data-pass-toggle]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const target = $(btn.getAttribute('data-pass-toggle'));
+    if (!target) return;
+    const show = target.type === 'password';
+    target.type = show ? 'text' : 'password';
+    btn.textContent = show ? '隐藏' : '显示';
+    btn.setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
+  });
+});
+
+const loginPass = $('loginPassword');
+const capsHint = $('capsHint');
+if (loginPass && capsHint) {
+  const checkCaps = (e) => {
+    let on = false;
+    try {
+      on = typeof e.getModifierState === 'function' && e.getModifierState('CapsLock');
+    } catch {
+      on = false;
+    }
+    capsHint.hidden = !on;
+  };
+  loginPass.addEventListener('keyup', checkCaps);
+  loginPass.addEventListener('keydown', checkCaps);
+  loginPass.addEventListener('blur', () => {
+    capsHint.hidden = true;
+  });
+}
+
+const forgotBtn = $('forgotBtn');
+const forgotTip = $('forgotTip');
+if (forgotBtn && forgotTip) {
+  forgotBtn.addEventListener('click', () => {
+    forgotTip.hidden = !forgotTip.hidden;
+  });
+}
+
+const registerPass = $('registerPassword');
+const passBar = $('passBar');
+const passHint = $('passHint');
+if (registerPass && passBar) {
+  registerPass.addEventListener('input', () => {
+    const v = registerPass.value || '';
+    let score = 0;
+    if (v.length >= 8) score += 1;
+    if (v.length >= 12) score += 1;
+    if (/[A-Za-z]/.test(v) && /\d/.test(v)) score += 1;
+    if (/[^A-Za-z0-9]/.test(v)) score += 1;
+    const pct = Math.min(100, score * 25);
+    passBar.style.width = pct + '%';
+    passBar.dataset.score = String(score);
+    if (passHint) {
+      const ok = v.length >= 8 && /[A-Za-z]/.test(v) && /\d/.test(v);
+      passHint.textContent = ok
+        ? score >= 3
+          ? '密码强度良好'
+          : '密码符合要求'
+        : '至少 8 位，同时包含字母与数字';
+      passHint.classList.toggle('ok', ok);
+    }
+  });
+}
 
 async function onLoginSubmit(e) {
   e.preventDefault();
   const fd = new FormData(els.loginForm);
   setAuthError('');
+  const username = String(fd.get('username') || '').trim();
+  const password = String(fd.get('password') || '');
+  if (!username || !password) {
+    setAuthError('请输入账号和密码');
+    return;
+  }
   if (!state.tsToken) {
     setAuthError('请先完成上方人机验证');
     return;
@@ -319,14 +463,11 @@ async function onLoginSubmit(e) {
   try {
     const data = await api('/auth/login', {
       method: 'POST',
-      body: {
-        username: String(fd.get('username') || ''),
-        password: String(fd.get('password') || ''),
-        turnstileToken: state.tsToken,
-      },
+      body: { username, password, turnstileToken: state.tsToken },
     });
     state.me = data.user;
     state.pendingAvatar = undefined;
+    rememberLoginName(username, !!fd.get('remember'));
     els.loginForm.reset();
     closeAuth();
     renderAuthArea();
@@ -355,6 +496,10 @@ async function onRegisterSubmit(e) {
     setAuthError('两次输入的密码不一致');
     return;
   }
+  if (password.length < 8 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+    setAuthError('密码至少 8 位，且需同时包含字母与数字');
+    return;
+  }
   const btn = $('registerBtn');
   btn.disabled = true;
   btn.textContent = '注册中…';
@@ -362,9 +507,9 @@ async function onRegisterSubmit(e) {
     const data = await api('/auth/register', {
       method: 'POST',
       body: {
-        username: String(fd.get('username') || ''),
-        email: String(fd.get('email') || ''),
-        displayName: String(fd.get('displayName') || ''),
+        username: String(fd.get('username') || '').trim(),
+        email: String(fd.get('email') || '').trim(),
+        displayName: String(fd.get('displayName') || '').trim(),
         password,
         turnstileToken: state.tsToken,
       },
@@ -376,7 +521,7 @@ async function onRegisterSubmit(e) {
     renderAuthArea();
     renderDev();
     if (state.device) renderDevice();
-    toast('注册成功，已自动登录');
+    toast(data.firstAdmin ? '注册成功，你已成为首位安全策略管理员' : '注册成功，已自动登录');
   } catch (err) {
     setAuthError(err.message || '注册失败');
     resetTurnstile();
@@ -388,6 +533,8 @@ async function onRegisterSubmit(e) {
 
 els.loginForm.addEventListener('submit', onLoginSubmit);
 els.registerForm.addEventListener('submit', onRegisterSubmit);
+
+// ---------------- 集市列表 ----------------
 
 function renderStats() {
   clear(els.statsRow);
@@ -403,21 +550,23 @@ function renderChips() {
   clear(els.catChips);
   const cats = ['', ...((state.meta && state.meta.categories) || ['工具', '变量', '视觉', '数据', '网络', '安全', '其他'])];
   for (const c of cats) {
-    const b = el(
-      'button',
-      {
-        type: 'button',
-        class: 'pm-chip' + (state.category === c ? ' on' : ''),
-        onclick: () => {
-          state.category = c;
-          state.page = 1;
-          renderChips();
-          loadPlugins();
+    els.catChips.appendChild(
+      el(
+        'button',
+        {
+          type: 'button',
+          class: 'pm-chip' + (state.category === c ? ' on' : ''),
+          'aria-pressed': state.category === c ? 'true' : 'false',
+          onclick: () => {
+            state.category = c;
+            state.page = 1;
+            renderChips();
+            loadPlugins();
+          },
         },
-      },
-      c || '全部',
+        c || '全部',
+      ),
     );
-    els.catChips.appendChild(b);
   }
 }
 
@@ -446,7 +595,12 @@ function pluginCard(p) {
     cardMeta.appendChild(p.author || 'unknown');
   }
   if (p.category) cardMeta.append(` · ${p.category}`);
-  titleWrap.append(el('h3', { class: 'pm-card-title', text: p.name }), cardMeta);
+  const ratingRow = el('div', { class: 'pm-card-rating' });
+  ratingRow.append(
+    starsNode(p.ratingAvg || 0),
+    el('span', { class: 'pm-hint', text: p.ratingCount ? `${Number(p.ratingAvg || 0).toFixed(1)}（${p.ratingCount}）` : '暂无评价' }),
+  );
+  titleWrap.append(el('h3', { class: 'pm-card-title', text: p.name }), cardMeta, ratingRow);
   top.appendChild(titleWrap);
   card.appendChild(top);
   card.appendChild(el('p', { class: 'pm-card-desc', text: p.summary }));
@@ -460,7 +614,7 @@ function pluginCard(p) {
   foot.appendChild(el('span', { class: 'pm-dl', text: `${p.downloads || 0} 次下载` }));
   const btns = el('div', { class: 'pm-card-btns' });
   btns.append(
-    el('button', { type: 'button', class: 'pm-btn pm-btn-sm', onclick: () => showPluginDetail(p.slug) }, '详情'),
+    el('button', { type: 'button', class: 'pm-btn pm-btn-sm', onclick: () => showPluginDetail(p.slug) }, '详情 / 评价'),
     el('button', {
       type: 'button',
       class: 'pm-btn pm-btn-sm pm-btn-primary',
@@ -486,11 +640,13 @@ async function copyUrl(url) {
 }
 
 async function loadPlugins() {
+  if (state.loading) return;
   state.loading = true;
   els.grid.setAttribute('aria-busy', 'true');
-  clear(els.grid);
-  els.grid.appendChild(skeletonGrid(6));
   clear(els.pager);
+  if (!els.grid.childElementCount) {
+    els.grid.appendChild(el('div', { class: 'pm-loading', text: '正在加载插件…' }));
+  }
   try {
     const params = new URLSearchParams();
     if (state.query) params.set('q', state.query);
@@ -536,97 +692,460 @@ function renderPager() {
   els.pager.append(mk('← 上一页', state.page - 1, state.page <= 1), el('span', { class: 'pm-pageinfo', text: `第 ${state.page} / ${pages} 页 · 共 ${state.total} 个` }), mk('下一页 →', state.page + 1, state.page >= pages));
 }
 
-async function showPluginDetail(slug) {
+// ---------------- 插件详情 + 评价 ----------------
+
+function linkBtn(label, url) {
+  return el('a', { class: 'pm-link pm-detail-link', href: url, target: '_blank', rel: 'noopener noreferrer' }, label);
+}
+
+function renderPluginDetail(p) {
   clear(els.pluginDetail);
-  els.pluginDetail.appendChild(skeletonCards(2));
-  if (!els.pluginDialog.open) els.pluginDialog.showModal();
-  try {
-    const data = await api('/plugins/' + encodeURIComponent(slug));
-    const p = data.plugin;
-    clear(els.pluginDetail);
-    const detailCover = pluginCoverNode(p, 'pm-cover pm-cover-detail');
-    if (detailCover) els.pluginDetail.appendChild(detailCover);
-    const head = el('div', { class: 'pm-detail-head' });
-    head.appendChild(pluginLogoNode(p, 'pm-icon-lg'));
-    const hw = el('div', {});
-    const detailMeta = el('div', { class: 'pm-card-meta' });
-    detailMeta.append(`v${p.version} · `);
-    if (p.authorUsername) {
-      detailMeta.appendChild(
+  const detailCover = pluginCoverNode(p, 'pm-cover pm-cover-detail');
+  if (detailCover) els.pluginDetail.appendChild(detailCover);
+  const head = el('div', { class: 'pm-detail-head' });
+  head.appendChild(pluginLogoNode(p, 'pm-icon-lg'));
+  const hw = el('div', {});
+  const detailMeta = el('div', { class: 'pm-card-meta' });
+  detailMeta.append(`v${p.version} · `);
+  if (p.authorUsername) {
+    detailMeta.appendChild(
+      el('button', {
+        type: 'button',
+        class: 'pm-author-link',
+        title: `查看 ${p.author} 的主页`,
+        onclick: () => showPublicProfile(p.authorUsername),
+      }, p.author),
+    );
+  } else {
+    detailMeta.appendChild(p.author || 'unknown');
+  }
+  detailMeta.append(`${p.category ? ' · ' + p.category : ''} · ${p.downloads} 次下载`);
+  const ratingRow = el('div', { class: 'pm-card-rating' });
+  ratingRow.append(
+    starsNode(p.ratingAvg || 0),
+    el('span', { class: 'pm-hint', text: p.ratingCount ? `${Number(p.ratingAvg || 0).toFixed(1)} 分 · ${p.ratingCount} 条评价` : '暂无评价，来写第一条吧' }),
+  );
+  hw.append(el('h2', { class: 'pm-detail-title', text: p.name }), detailMeta, ratingRow);
+  head.appendChild(hw);
+  els.pluginDetail.appendChild(head);
+  els.pluginDetail.appendChild(el('p', { class: 'pm-detail-summary', text: p.summary }));
+
+  if (p.screenshotUrls && p.screenshotUrls.length) {
+    const gallery = el('div', { class: 'pm-shot-gallery' });
+    p.screenshotUrls.forEach((u, i) => {
+      gallery.appendChild(
+        el('a', { class: 'pm-shot-thumb', href: u, target: '_blank', rel: 'noopener noreferrer', title: `查看截图 ${i + 1}` },
+          el('img', { src: u, alt: `${p.name} 截图 ${i + 1}`, loading: 'lazy' }),
+        ),
+      );
+    });
+    els.pluginDetail.appendChild(gallery);
+  }
+
+  const url = p.installUrl || `${location.origin}/PM/api/plugins/${encodeURIComponent(p.slug)}/plugin.js`;
+  const urlRow = el('div', { class: 'pm-urlrow' });
+  urlRow.append(
+    el('code', { class: 'pm-url', text: url }),
+    el('button', { type: 'button', class: 'pm-btn pm-btn-primary pm-btn-sm', onclick: () => copyUrl(url) }, '复制 URL'),
+  );
+  els.pluginDetail.appendChild(urlRow);
+  els.pluginDetail.appendChild(
+    el('p', { class: 'pm-hint', text: '安装方式：在 VaIMod 面板中打开「插件集市」标签页，粘贴上面的 URL 安装，或直接搜索插件名称。插件集市默认关闭，可在设置 → 标签页中开启。' }),
+  );
+
+  if (p.scan) {
+    const level = p.scan.level || 'clean';
+    const levelText =
+      level === 'blocked' ? '源码未通过静态扫描' : level === 'review' ? '存在需要人工核对的项目' : '静态扫描未发现风险项';
+    const scanBox = el('div', { class: 'pm-scan-summary' + (level !== 'clean' ? ' warn' : '') },
+      el('strong', { text: '安全扫描' }),
+      el('span', { text: levelText }),
+    );
+    if (p.scan.warnings && p.scan.warnings.length) {
+      scanBox.appendChild(el('p', { class: 'pm-hint', text: p.scan.warnings.join('；') }));
+    }
+    els.pluginDetail.appendChild(scanBox);
+  }
+  if (p.sha256) {
+    els.pluginDetail.appendChild(el('p', { class: 'pm-hint pm-mono', text: `SHA-256 ${p.sha256}` }));
+  }
+  if (p.description) {
+    const desc = el('div', { class: 'pm-detail-desc' });
+    desc.textContent = p.description;
+    els.pluginDetail.appendChild(desc);
+  }
+
+  const meta = el('div', { class: 'pm-detail-meta' });
+  if (p.tags && p.tags.length) {
+    const tags = el('div', { class: 'pm-tags' });
+    p.tags.forEach((t) => tags.appendChild(el('span', { class: 'pm-tag', text: t })));
+    meta.appendChild(tags);
+  }
+  const infoParts = [`协议：${p.license || '未声明'}`];
+  if (p.minVersion) infoParts.push(`最低 VaIMod v${p.minVersion}`);
+  infoParts.push(`更新于 ${fmtTime(p.updatedAt)}`);
+  meta.appendChild(el('div', { class: 'pm-hint', text: infoParts.join(' · ') }));
+  const links = el('div', { class: 'pm-detail-links' });
+  if (p.homepage) links.appendChild(linkBtn('项目主页', p.homepage));
+  if (p.repoUrl) links.appendChild(linkBtn('源码仓库', p.repoUrl));
+  if (p.demoUrl) links.appendChild(linkBtn('在线演示', p.demoUrl));
+  if (links.childElementCount) meta.appendChild(links);
+  els.pluginDetail.appendChild(meta);
+
+  if (p.versions && p.versions.length) {
+    els.pluginDetail.appendChild(el('h3', { class: 'pm-detail-sub', text: '版本记录' }));
+    const list = el('ul', { class: 'pm-versionlist' });
+    p.versions.forEach((v) => {
+      list.appendChild(
+        el('li', {},
+          el('b', { text: `v${v.version}` }),
+          el('span', { class: 'pm-hint', text: ` · ${fmtTime(v.createdAt)} · ${fmtSize(v.size)} · SHA-256 ${String(v.sha256 || '').slice(0, 12)}…` }),
+          v.changelog ? el('div', { class: 'pm-hint', text: v.changelog }) : '',
+        ),
+      );
+    });
+    els.pluginDetail.appendChild(list);
+  }
+
+  const reviewsMount = el('div', { class: 'pm-reviews', id: 'reviewsMount' });
+  els.pluginDetail.appendChild(reviewsMount);
+}
+
+function renderReviewSummary(summary) {
+  const wrap = el('div', { class: 'pm-review-summary' });
+  const left = el('div', { class: 'pm-review-score' });
+  left.append(
+    el('strong', { text: Number(summary.ratingAvg || 0).toFixed(1) }),
+    starsNode(summary.ratingAvg || 0),
+    el('span', { class: 'pm-hint', text: `${summary.ratingCount || 0} 条评价` }),
+  );
+  const dist = el('div', { class: 'pm-rating-dist' });
+  const total = Math.max(1, Number(summary.ratingCount || 0));
+  for (let star = 5; star >= 1; star--) {
+    const n = (summary.distribution && summary.distribution[star]) || 0;
+    const row = el('div', { class: 'pm-rating-row' });
+    row.append(
+      el('span', { class: 'pm-rating-label', text: `${star} 星` }),
+      el('span', { class: 'pm-rating-track' }, el('span', { class: 'pm-rating-fill', style: `width:${Math.round((n / total) * 100)}%` })),
+      el('span', { class: 'pm-rating-count', text: String(n) }),
+    );
+    dist.appendChild(row);
+  }
+  wrap.append(left, dist);
+  return wrap;
+}
+
+function findMyReview(view) {
+  return (view.items || []).find((r) => r.mine) || null;
+}
+
+function renderReviews() {
+  const mount = $('reviewsMount');
+  if (!mount) return;
+  clear(mount);
+  const view = state.reviewView;
+  if (!view) {
+    mount.appendChild(el('p', { class: 'pm-hint', text: '正在加载评价…' }));
+    return;
+  }
+  mount.appendChild(el('h3', { class: 'pm-detail-sub', text: `插件评价（${view.total || 0}）` }));
+  mount.appendChild(renderReviewSummary(view.summary || {}));
+
+  const mine = findMyReview(view);
+  if (state.me) {
+    if (mine) state.reviewDraft.rating = Number(mine.rating || state.reviewDraft.rating || 5);
+    const form = el('form', { class: 'pm-review-form' });
+    form.appendChild(
+      el('div', { class: 'pm-review-form-head' },
+        el('strong', { text: mine ? '修改我的评价' : '写下你的评价' }),
+        el('span', { class: 'pm-hint', text: `以 ${state.me.displayName || state.me.username} 的身份发布` }),
+      ),
+    );
+    const picker = el('div', { class: 'pm-star-picker', role: 'radiogroup', 'aria-label': '评分' });
+    const starBtns = [];
+    const paintStars = () => {
+      starBtns.forEach((b, i) => {
+        b.classList.toggle('on', i < state.reviewDraft.rating);
+        b.setAttribute('aria-checked', String(i + 1 === state.reviewDraft.rating));
+      });
+    };
+    for (let i = 1; i <= 5; i++) {
+      const b = el('button', { type: 'button', class: 'pm-star-btn', role: 'radio', 'aria-label': `${i} 星`, text: '★' });
+      b.addEventListener('click', () => {
+        state.reviewDraft.rating = i;
+        paintStars();
+      });
+      starBtns.push(b);
+      picker.appendChild(b);
+    }
+    paintStars();
+    const ta = el('textarea', {
+      rows: '3',
+      maxlength: '500',
+      placeholder: '说说使用体验、功能亮点或改进建议（最多 500 字，可选）',
+      'aria-label': '评价内容',
+    });
+    ta.value = mine ? mine.content || '' : state.reviewDraft.content || '';
+    ta.addEventListener('input', () => {
+      state.reviewDraft.content = ta.value;
+    });
+    const actions = el('div', { class: 'pm-review-actions' });
+    const submit = el('button', { type: 'submit', class: 'pm-btn pm-btn-primary pm-btn-sm' }, mine ? '更新评价' : '发布评价');
+    actions.appendChild(submit);
+    if (mine) {
+      const del = el('button', { type: 'button', class: 'pm-btn pm-btn-ghost pm-btn-sm pm-btn-danger' }, '删除我的评价');
+      del.addEventListener('click', async () => {
+        if (!confirm('确定删除你对这个插件的评价？')) return;
+        try {
+          await api(`/plugins/${encodeURIComponent(view.slug)}/reviews/mine`, { method: 'DELETE' });
+          state.reviewDraft = { rating: 5, content: '' };
+          toast('评价已删除');
+          await loadReviews(view.slug, 1, false);
+          await refreshDetailRating(view.slug);
+        } catch (err) {
+          toast(err.message || '删除失败', 'err');
+        }
+      });
+      actions.appendChild(del);
+    }
+    form.append(picker, ta, actions);
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!state.reviewDraft.rating) {
+        toast('请选择 1-5 星评分', 'err');
+        return;
+      }
+      submit.disabled = true;
+      submit.textContent = '提交中…';
+      try {
+        await api(`/plugins/${encodeURIComponent(view.slug)}/reviews`, {
+          method: 'POST',
+          body: { rating: state.reviewDraft.rating, content: (state.reviewDraft.content || '').trim() },
+        });
+        toast(mine ? '评价已更新' : '评价已发布');
+        await loadReviews(view.slug, 1, false);
+        await refreshDetailRating(view.slug);
+      } catch (err) {
+        toast(err.message || '提交失败', 'err');
+      } finally {
+        submit.disabled = false;
+        submit.textContent = mine ? '更新评价' : '发布评价';
+      }
+    });
+    mount.appendChild(form);
+  } else {
+    const loginHint = el('div', { class: 'pm-review-login' },
+      el('span', { class: 'pm-hint', text: '登录后可以给插件评分并撰写评价。' }),
+      el('button', { type: 'button', class: 'pm-btn pm-btn-sm pm-btn-primary', onclick: () => openAuth('login') }, '登录后评价'),
+    );
+    mount.appendChild(loginHint);
+  }
+
+  if (!view.items.length) {
+    mount.appendChild(el('p', { class: 'pm-hint pm-review-empty', text: '还没有人评价这个插件，成为第一个评价者吧。' }));
+    return;
+  }
+
+  const list = el('div', { class: 'pm-review-list' });
+  for (const r of view.items) {
+    const item = el('article', { class: 'pm-review' + (r.mine ? ' is-mine' : '') });
+    const head = el('div', { class: 'pm-review-head' });
+    head.appendChild(avatarNode(r.user, 30));
+    const who = el('div', { class: 'pm-review-who' });
+    const nameLine = el('div', { class: 'pm-review-name' });
+    if (r.user && r.user.username) {
+      nameLine.appendChild(
         el('button', {
           type: 'button',
           class: 'pm-author-link',
-          title: `查看 ${p.author} 的主页`,
-          onclick: () => showPublicProfile(p.authorUsername),
-        }, p.author),
+          onclick: () => showPublicProfile(r.user.username),
+        }, r.user.displayName || r.user.username),
       );
     } else {
-      detailMeta.appendChild(p.author || 'unknown');
+      nameLine.appendChild(el('strong', { text: (r.user && r.user.displayName) || '已注销用户' }));
     }
-    detailMeta.append(`${p.category ? ' · ' + p.category : ''} · ${p.downloads} 次下载`);
-    hw.append(el('h2', { class: 'pm-detail-title', text: p.name }), detailMeta);
-    head.appendChild(hw);
-    els.pluginDetail.appendChild(head);
-    els.pluginDetail.appendChild(el('p', { class: 'pm-detail-summary', text: p.summary }));
-    const url = p.installUrl || `${location.origin}/PM/api/plugins/${encodeURIComponent(p.slug)}/plugin.js`;
-    const urlRow = el('div', { class: 'pm-urlrow' });
-    urlRow.append(
-      el('code', { class: 'pm-url', text: url }),
-      el('button', { type: 'button', class: 'pm-btn pm-btn-primary pm-btn-sm', onclick: () => copyUrl(url) }, '复制 URL'),
+    if (r.mine) nameLine.appendChild(el('span', { class: 'pm-tag pm-tag-on', text: '我的评价' }));
+    const timeLine = el('div', { class: 'pm-review-time' });
+    timeLine.append(
+      starsNode(r.rating),
+      el('span', { class: 'pm-hint', text: ` · ${fmtTime(r.updatedAt || r.createdAt)}${r.updatedAt && r.createdAt && r.updatedAt > r.createdAt ? '（已编辑）' : ''}` }),
     );
-    els.pluginDetail.appendChild(urlRow);
-    els.pluginDetail.appendChild(
-      el('p', { class: 'pm-hint', text: '安装方式：在 VaIMod 面板中打开「插件集市」标签页，粘贴上面的 URL 安装，或直接搜索插件名称。插件集市默认关闭，可在设置 → 标签页中开启。' }),
-    );
-    if (p.scan) {
-      const level = p.scan.level || 'clean';
-      const levelText =
-        level === 'blocked' ? '源码未通过安全扫描' : level === 'review' ? '存在需要人工核对的项目' : '静态扫描未发现风险项';
-      const scanBox = el('div', { class: 'pm-scan-summary' + (level !== 'clean' ? ' warn' : '') },
-        el('strong', { text: '安全扫描' }),
-        el('span', { text: levelText }),
+    who.append(nameLine, timeLine);
+    head.appendChild(who);
+    item.appendChild(head);
+    if (r.content) item.appendChild(el('p', { class: 'pm-review-content', text: r.content }));
+    if (r.reply) {
+      const rep = el('div', { class: 'pm-review-reply' });
+      rep.append(
+        el('strong', { text: '开发者回复' }),
+        el('span', { text: r.reply }),
+        r.replyAt ? el('span', { class: 'pm-hint', text: ` · ${fmtTime(r.replyAt)}` }) : '',
       );
-      if (p.scan.warnings && p.scan.warnings.length) {
-        scanBox.appendChild(el('p', { class: 'pm-hint', text: p.scan.warnings.join('；') }));
-      }
-      els.pluginDetail.appendChild(scanBox);
+      item.appendChild(rep);
     }
-    if (p.sha256) {
-      els.pluginDetail.appendChild(el('p', { class: 'pm-hint pm-mono', text: `SHA-256 ${p.sha256}` }));
-    }
-    if (p.description) els.pluginDetail.appendChild(el('div', { class: 'pm-detail-desc', text: p.description }));
-    const meta = el('div', { class: 'pm-detail-meta' });
-    if (p.tags && p.tags.length) {
-      const tags = el('div', { class: 'pm-tags' });
-      p.tags.forEach((t) => tags.appendChild(el('span', { class: 'pm-tag', text: t })));
-      meta.appendChild(tags);
-    }
-    meta.appendChild(el('div', { class: 'pm-hint', text: `协议：${p.license || '未声明'} · 更新于 ${fmtTime(p.updatedAt)}` }));
-    els.pluginDetail.appendChild(meta);
-    if (p.versions && p.versions.length) {
-      const vh = el('h3', { class: 'pm-detail-sub', text: '版本记录' });
-      els.pluginDetail.appendChild(vh);
-      const list = el('ul', { class: 'pm-versionlist' });
-      p.versions.forEach((v) => {
-        list.appendChild(
-          el('li', {},
-            el('b', { text: `v${v.version}` }),
-            el('span', { class: 'pm-hint', text: ` · ${fmtTime(v.createdAt)} · ${fmtSize(v.size)} · SHA-256 ${v.sha256.slice(0, 12)}…` }),
-            v.changelog ? el('div', { class: 'pm-hint', text: v.changelog }) : '',
-          ),
+    const canManage = r.mine || (view.summary && view.summary.canReply);
+    if (canManage) {
+      const acts = el('div', { class: 'pm-review-item-actions' });
+      if (view.summary && view.summary.canReply) {
+        const open = state.replyFor === r.id;
+        acts.appendChild(
+          el('button', {
+            type: 'button',
+            class: 'pm-btn pm-btn-sm pm-btn-ghost',
+            onclick: () => {
+              state.replyFor = open ? '' : r.id;
+              state.replyText = open ? '' : r.reply || '';
+              renderReviews();
+            },
+          }, open ? '取消回复' : r.reply ? '修改回复' : '回复'),
         );
-      });
-      els.pluginDetail.appendChild(list);
+      }
+      if (r.mine && !r.reply) {
+        // 删除按钮已在表单区提供
+      }
+      if (acts.childElementCount) item.appendChild(acts);
+      if (view.summary && view.summary.canReply && state.replyFor === r.id) {
+        const rform = el('form', { class: 'pm-reply-form' });
+        const rta = el('textarea', { rows: '2', maxlength: '500', placeholder: '以开发者 / 管理员身份回复该评价（留空保存即清除回复）', 'aria-label': '回复内容' });
+        rta.value = state.replyText || '';
+        rta.addEventListener('input', () => {
+          state.replyText = rta.value;
+        });
+        const rbtn = el('button', { type: 'submit', class: 'pm-btn pm-btn-sm pm-btn-primary' }, '保存回复');
+        rform.append(rta, el('div', { class: 'pm-review-actions' }, rbtn));
+        rform.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          rbtn.disabled = true;
+          rbtn.textContent = '保存中…';
+          try {
+            const nextReply = (state.replyText || '').trim();
+            await api(`/reviews/${encodeURIComponent(r.id)}/reply`, {
+              method: 'POST',
+              body: { reply: nextReply },
+            });
+            state.replyFor = '';
+            state.replyText = '';
+            toast(nextReply ? '回复已保存' : '回复已清除');
+            await loadReviews(view.slug, 1, false);
+          } catch (err) {
+            toast(err.message || '回复失败', 'err');
+          } finally {
+            rbtn.disabled = false;
+            rbtn.textContent = '保存回复';
+          }
+        });
+        item.appendChild(rform);
+      }
     }
+    list.appendChild(item);
+  }
+  mount.appendChild(list);
+
+  if ((view.items || []).length < (view.total || 0)) {
+    const more = el('button', { type: 'button', class: 'pm-btn pm-btn-sm pm-btn-ghost pm-review-more' }, `加载更多评价（已显示 ${view.items.length} / ${view.total}）`);
+    more.addEventListener('click', async () => {
+      more.disabled = true;
+      more.textContent = '加载中…';
+      try {
+        await loadReviews(view.slug, (view.page || 1) + 1, true);
+      } catch (err) {
+        toast(err.message || '加载失败', 'err');
+      }
+    });
+    mount.appendChild(more);
+  }
+}
+
+async function loadReviews(slug, page = 1, append = false) {
+  if (!append) {
+    state.reviewView = { slug, items: [], total: 0, page: 1, limit: 10, summary: {}, loading: true };
+    state.reviewDraft = { rating: 5, content: '' };
+    renderReviews();
+  }
+  try {
+    const data = await api(`/plugins/${encodeURIComponent(slug)}/reviews?page=${page}&limit=10`);
+    const cur = state.reviewView && state.reviewView.slug === slug ? state.reviewView : null;
+    const items = append && cur ? [...cur.items, ...(data.items || [])] : data.items || [];
+    state.reviewView = {
+      slug,
+      items,
+      total: Number(data.total || 0),
+      page: Number(data.page || page),
+      limit: Number(data.limit || 10),
+      summary: data.summary || {},
+    };
+    if (!append) {
+      const mine = findMyReview(state.reviewView);
+      if (mine) state.reviewDraft = { rating: Number(mine.rating || 5), content: mine.content || '' };
+    }
+    renderReviews();
+  } catch (err) {
+    if (!append) {
+      state.reviewView = { slug, items: [], total: 0, page: 1, limit: 10, summary: {}, error: err.message || '加载评价失败' };
+    }
+    renderReviews();
+    if (state.reviewView && state.reviewView.error) {
+      const mount = $('reviewsMount');
+      if (mount) mount.appendChild(el('p', { class: 'pm-error', text: `加载评价失败：${state.reviewView.error}` }));
+    }
+  }
+}
+
+async function refreshDetailRating(slug) {
+  try {
+    const data = await api('/plugins/' + encodeURIComponent(slug));
+    const p = data.plugin;
+    if (state.detailSlug !== slug) return;
+    const view = state.reviewView;
+    if (view && p) {
+      view.summary = { ...(view.summary || {}), ratingAvg: p.ratingAvg, ratingCount: p.ratingCount };
+    }
+    // 更新详情头部评分行，不重建整个评价区
+    const head = els.pluginDetail.querySelector('.pm-detail-head .pm-card-rating');
+    if (head) {
+      clear(head);
+      head.append(
+        starsNode(p.ratingAvg || 0),
+        el('span', { class: 'pm-hint', text: p.ratingCount ? `${Number(p.ratingAvg || 0).toFixed(1)} 分 · ${p.ratingCount} 条评价` : '暂无评价，来写第一条吧' }),
+      );
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+async function showPluginDetail(slug) {
+  state.detailSlug = slug;
+  state.reviewView = null;
+  state.replyFor = '';
+  state.replyText = '';
+  clear(els.pluginDetail);
+  els.pluginDetail.appendChild(el('p', { class: 'pm-hint pm-detail-loading', text: '正在加载插件详情…' }));
+  if (!els.pluginDialog.open) els.pluginDialog.showModal();
+  try {
+    const data = await api('/plugins/' + encodeURIComponent(slug));
+    if (state.detailSlug !== slug) return;
+    renderPluginDetail(data.plugin);
+    state.reviewDraft = { rating: 5, content: '' };
+    await loadReviews(slug, 1, false);
   } catch (err) {
     clear(els.pluginDetail);
     els.pluginDetail.appendChild(el('p', { class: 'pm-error', text: `加载插件详情失败：${err.message || err}` }));
   }
 }
-$('pluginClose').addEventListener('click', () => els.pluginDialog.close());
-els.pluginDialog.addEventListener('click', (e) => {
-  if (e.target === els.pluginDialog) els.pluginDialog.close();
+
+$('pluginClose').addEventListener('click', () => {
+  els.pluginDialog.close();
+  loadPlugins();
 });
+els.pluginDialog.addEventListener('click', (e) => {
+  if (e.target === els.pluginDialog) {
+    els.pluginDialog.close();
+    loadPlugins();
+  }
+});
+
+// ---------------- 开发者中心 / 资料 / 会话 ----------------
 
 function renderDev() {
   const logged = !!state.me;
@@ -647,8 +1166,89 @@ function renderDev() {
     return;
   }
   renderProfile();
-  renderMyPlugins();
+  loadMyPlugins();
   loadSessions();
+}
+
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+let webpSupport = null;
+
+function canWebp() {
+  if (webpSupport !== null) return webpSupport;
+  try {
+    const c = document.createElement('canvas');
+    c.width = c.height = 1;
+    webpSupport = c.toDataURL('image/webp').startsWith('data:image/webp');
+  } catch {
+    webpSupport = false;
+  }
+  return webpSupport;
+}
+
+function dataUrlBytes(u) {
+  const b64 = u.slice(u.indexOf(',') + 1);
+  const pad = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0;
+  return Math.floor((b64.length * 3) / 4) - pad;
+}
+
+function loadImageFile(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      if (!img.naturalWidth || !img.naturalHeight) reject(new Error('图片尺寸无效'));
+      else resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('图片无法解析'));
+    };
+    img.src = url;
+  });
+}
+
+/**
+ * 把图片处理为固定尺寸 DataURL：
+ *   mode='contain'：完整保留内容并居中（Logo 256×256，透明/深色底）
+ *   mode='cover'  ：居中裁剪铺满（封面与截图）
+ * 优先 WebP（体积小），浏览器不支持时回退 JPEG；逐级降质直到 ≤ maxBytes。
+ */
+async function prepareImage(file, { w, h, mode, maxBytes }) {
+  const img = await loadImageFile(file);
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('当前浏览器不支持画布处理');
+  const useWebp = canWebp();
+  const transparent = mode === 'contain' && useWebp;
+  if (!transparent) {
+    ctx.fillStyle = '#0d1117';
+    ctx.fillRect(0, 0, w, h);
+  }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  if (mode === 'cover') {
+    const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+    const sw = w / scale;
+    const sh = h / scale;
+    ctx.drawImage(img, (img.naturalWidth - sw) / 2, (img.naturalHeight - sh) / 2, sw, sh, 0, 0, w, h);
+  } else {
+    const scale = Math.min(w / img.naturalWidth, h / img.naturalHeight);
+    const dw = Math.max(1, Math.round(img.naturalWidth * scale));
+    const dh = Math.max(1, Math.round(img.naturalHeight * scale));
+    ctx.drawImage(img, Math.round((w - dw) / 2), Math.round((h - dh) / 2), dw, dh);
+  }
+  const mime = useWebp ? 'image/webp' : 'image/jpeg';
+  const qualities = [0.9, 0.82, 0.74, 0.66, 0.58, 0.5, 0.42, 0.34];
+  let last = '';
+  for (const q of qualities) {
+    const out = canvas.toDataURL(mime, q);
+    last = out;
+    if (dataUrlBytes(out) <= maxBytes) return out;
+  }
+  throw new Error(`压缩后仍有 ${Math.ceil(dataUrlBytes(last) / 1024)}KB，超过限制，请换一张更简洁的图片`);
 }
 
 function renderProfile() {
@@ -819,7 +1419,7 @@ async function revokeSessions(mode, id) {
 async function showPublicProfile(username) {
   if (!els.profileDialog) return;
   clear(els.profileBody);
-  els.profileBody.appendChild(skeletonCards(1));
+  els.profileBody.appendChild(el('p', { class: 'pm-hint', text: '正在加载用户主页…' }));
   if (!els.profileDialog.open) els.profileDialog.showModal();
   try {
     const data = await api('/profile/' + encodeURIComponent(username));
@@ -857,7 +1457,7 @@ async function showPublicProfile(username) {
           },
           pluginLogoNode(it, 'pm-icon-sm'),
           el('span', { class: 'pm-pub-plugin-name', text: it.name }),
-          el('span', { class: 'pm-hint', text: `v${it.version} · ${it.downloads} 次下载` }),
+          el('span', { class: 'pm-hint', text: `v${it.version} · ${it.downloads} 次下载${it.ratingCount ? ` · ${Number(it.ratingAvg || 0).toFixed(1)}★` : ''}` }),
           ),
         );
       }
@@ -871,8 +1471,7 @@ async function showPublicProfile(username) {
 
 if (els.profileDialog) {
   const closeProfile = () => els.profileDialog.close();
-  const closeBtn = $('profileClose');
-  if (closeBtn) closeBtn.addEventListener('click', closeProfile);
+  if (els.profileClose) els.profileClose.addEventListener('click', closeProfile);
   els.profileDialog.addEventListener('click', (e) => {
     if (e.target === els.profileDialog) closeProfile();
   });
@@ -880,8 +1479,9 @@ if (els.profileDialog) {
 
 $('passwordForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const fd = new FormData(e.currentTarget);
-  const btn = e.currentTarget.querySelector('button[type=submit]');
+  const form = e.currentTarget;
+  const fd = new FormData(form);
+  const btn = form.querySelector('button[type=submit]');
   btn.disabled = true;
   try {
     await api('/auth/password', {
@@ -891,8 +1491,9 @@ $('passwordForm').addEventListener('submit', async (e) => {
         newPassword: String(fd.get('newPassword') || ''),
       },
     });
-    e.currentTarget.reset();
+    form.reset();
     toast('密码已更新，其他设备会话已失效');
+    await loadSessions();
   } catch (err) {
     toast(err.message || '修改密码失败', 'err');
   } finally {
@@ -900,16 +1501,11 @@ $('passwordForm').addEventListener('submit', async (e) => {
   }
 });
 
+// ---------------- 我的插件 ----------------
+
 async function loadMyPlugins() {
   clear(els.myPlugins);
-  for (let i = 0; i < 3; i++) {
-    els.myPlugins.appendChild(
-      el('div', { class: 'pm-mini-card pm-skel', 'aria-hidden': 'true' },
-        el('div', { class: 'pm-skel pm-skel-line' }),
-        el('div', { class: 'pm-skel pm-skel-line pm-skel-short' }),
-      ),
-    );
-  }
+  els.myPlugins.appendChild(el('p', { class: 'pm-hint', text: '正在加载我的插件…' }));
   try {
     const data = await api('/dev/plugins');
     state.myPlugins = data.items || [];
@@ -931,20 +1527,22 @@ function renderMyPlugins() {
     const head = el('div', { class: 'pm-mini-head' });
     head.append(
       el('strong', { text: p.name }),
-      el('span', { class: `pm-badge pm-badge-${p.status}`, text: statusLabel(p.status) }),
+      el('span', { class: `pm-badge pm-badge-${p.shielded ? 'shielded' : p.status}`, text: p.shielded ? '已屏蔽' : statusLabel(p.status) }),
     );
     card.appendChild(head);
     card.appendChild(
       el('div', { class: 'pm-card-meta', text: `v${p.version}${p.liveVersion ? ` · 线上 v${p.liveVersion}` : ''} · ${p.downloads} 次下载 · ${fmtSize(p.codeSize)}` }),
     );
-    if (p.rejectReason && p.status !== 'published') {
+    if (p.shielded && p.shieldReason) {
+      card.appendChild(el('p', { class: 'pm-reject', text: `屏蔽原因：${p.shieldReason}（可在集市申请管理员复核）` }));
+    } else if (p.rejectReason && p.status !== 'published') {
       card.appendChild(el('p', { class: 'pm-reject', text: `审核备注：${p.rejectReason}` }));
     }
     if (p.scan && p.scan.warnings && p.scan.warnings.length) {
       card.appendChild(el('p', { class: 'pm-hint', text: `安全扫描提示：${p.scan.warnings.join('；')}` }));
     }
     const btns = el('div', { class: 'pm-mini-btns' });
-    if (p.liveVersion) {
+    if (p.liveVersion && !p.shielded) {
       btns.appendChild(
         el('button', {
           type: 'button',
@@ -953,8 +1551,14 @@ function renderMyPlugins() {
         }, '复制安装 URL'),
       );
     }
-    btns.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-sm', onclick: () => editPlugin(p) }, p.status === 'rejected' ? '修改重提' : '编辑内容'));
-    if (!p.liveVersion) {
+    if (p.shielded || p.status === 'offline') {
+      btns.appendChild(el('span', { class: 'pm-hint', text: p.shielded ? '管理员已屏蔽，暂不可编辑' : '已下架，暂不可提交新版本' }));
+    } else {
+      btns.appendChild(
+        el('button', { type: 'button', class: 'pm-btn pm-btn-sm', onclick: () => editPlugin(p) }, p.status === 'rejected' ? '修改重提' : '编辑内容'),
+      );
+    }
+    if (!p.liveVersion && !p.shielded) {
       btns.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-sm pm-btn-danger', onclick: () => deletePlugin(p) }, '删除'));
     }
     card.appendChild(btns);
@@ -974,191 +1578,239 @@ async function deletePlugin(p) {
   }
 }
 
-function editPlugin(p) {
-  state.editId = p.id;
-  const f = els.pluginForm;
-  f.elements.editId.value = p.id;
-  f.elements.name.value = p.name;
-  f.elements.version.value = p.version;
-  f.elements.slug.value = p.slug;
-  f.elements.slug.disabled = true;
-  f.elements.category.value = p.category || '工具';
-  f.elements.tags.value = (p.tags || []).join(', ');
-  f.elements.logo.value = p.logo || '';
-  f.elements.cover.value = p.cover || '';
-  renderAssetPreviews();
-  f.elements.homepage.value = p.homepage || '';
-  f.elements.license.value = p.license || '';
-  f.elements.summary.value = p.summary;
-  f.elements.description.value = p.description || '';
-  f.elements.changelog.value = p.changelog || '';
-  f.elements.code.value = p.code || '';
-  updateCodeMeta();
-  els.pluginFormTitle.textContent = `编辑插件：${p.name}`;
-  els.cancelEditBtn.hidden = false;
-  f.scrollIntoView({ behavior: 'smooth', block: 'start' });
+// ---------------- 媒体库 ----------------
+
+function mediaById(id) {
+  return state.media.find((m) => m.id === id) || null;
 }
 
-function resetPluginForm() {
-  state.editId = '';
-  const f = els.pluginForm;
-  f.reset();
-  f.elements.slug.disabled = false;
-  f.elements.editId.value = '';
-  els.pluginFormTitle.textContent = '上传新插件';
-  els.cancelEditBtn.hidden = true;
-  els.pluginFormMsg.textContent = '';
-  renderAssetPreviews();
-  updateCodeMeta();
+function mediaUrl(id) {
+  const m = mediaById(id);
+  return m ? m.url : `${API}/media/${encodeURIComponent(id)}`;
 }
 
-els.cancelEditBtn.addEventListener('click', resetPluginForm);
-$('newPluginBtn').addEventListener('click', () => {
-  resetPluginForm();
-  els.pluginForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
-});
-
-function updateCodeMeta() {
-  const code = els.pluginForm.elements.code.value || '';
-  const size = new TextEncoder().encode(code).length;
-  $('codeMeta').textContent = code ? `当前源码 ${fmtSize(size)} · ${code.length} 字符` : '尚未填写源码';
+async function loadMedia() {
+  try {
+    const data = await api('/dev/media');
+    state.media = data.items || [];
+    state.mediaLoaded = true;
+  } catch {
+    state.media = [];
+  }
+  renderMediaLib();
+  renderShots();
 }
 
-$('codeFile').addEventListener('change', async (e) => {
-  const f = e.target.files && e.target.files[0];
-  if (!f) return;
-  if (f.size > 300 * 1024) {
-    toast('源码文件不能超过 300KB', 'err');
-    e.target.value = '';
+function toggleShot(id) {
+  const max = state.shotMax || 3;
+  const idx = state.shots.indexOf(id);
+  if (idx >= 0) {
+    state.shots.splice(idx, 1);
+  } else {
+    if (state.shots.length >= max) {
+      toast(`最多选择 ${max} 张截图，请先移除一张`, 'err');
+      return;
+    }
+    state.shots.push(id);
+  }
+  renderShots();
+  renderMediaLib();
+  saveDraftDebounced();
+}
+
+function renderMediaLib() {
+  if (!els.mediaLib) return;
+  clear(els.mediaLib);
+  if (!state.mediaLoaded) {
+    els.mediaLib.appendChild(el('p', { class: 'pm-hint', text: '正在加载媒体库…' }));
     return;
   }
-  els.pluginForm.elements.code.value = await f.text();
-  updateCodeMeta();
-});
-els.pluginForm.elements.code.addEventListener('input', updateCodeMeta);
-
-els.pluginForm.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const f = els.pluginForm;
-  const msg = els.pluginFormMsg;
-  msg.textContent = '';
-  msg.className = 'pm-form-msg';
-  const editId = f.elements.editId.value;
-  const body = {
-    name: f.elements.name.value.trim(),
-    version: f.elements.version.value.trim(),
-    slug: f.elements.slug.value.trim(),
-    category: f.elements.category.value,
-    tags: f.elements.tags.value,
-    logo: f.elements.logo.value || '',
-    cover: f.elements.cover.value || '',
-    homepage: f.elements.homepage.value.trim(),
-    license: f.elements.license.value.trim(),
-    summary: f.elements.summary.value.trim(),
-    description: f.elements.description.value,
-    changelog: f.elements.changelog.value.trim(),
-    code: f.elements.code.value,
-  };
-  const btn = $('submitPluginBtn');
-  btn.disabled = true;
-  btn.textContent = '提交中…';
-  try {
-    const data = editId
-      ? await api('/dev/plugins/' + encodeURIComponent(editId), { method: 'PUT', body })
-      : await api('/dev/plugins', { method: 'POST', body });
-    msg.textContent = '已提交，等待管理员审核';
-    msg.classList.add('ok');
-    toast(data.plugin && data.plugin.liveVersion ? '新版本已提交审核（线上版本继续运行）' : '插件已提交审核');
-    resetPluginForm();
-    await loadMyPlugins();
-  } catch (err) {
-    msg.textContent = err.message || '提交失败';
-    msg.classList.add('err');
-    toast(err.message || '提交失败', 'err');
-  } finally {
-    btn.disabled = false;
-    btn.textContent = '提交审核';
+  if (!state.media.length) {
+    els.mediaLib.appendChild(el('p', { class: 'pm-hint', text: '媒体库还是空的，先上传截图或直接上传新图片。' }));
+    return;
   }
-});
-
-const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
-let webpSupport = null;
-function canWebp() {
-  if (webpSupport !== null) return webpSupport;
-  try {
-    const c = document.createElement('canvas');
-    c.width = c.height = 1;
-    webpSupport = c.toDataURL('image/webp').startsWith('data:image/webp');
-  } catch {
-    webpSupport = false;
+  for (const m of state.media) {
+    const on = state.shots.includes(m.id);
+    const item = el('div', { class: 'pm-media-item' + (on ? ' is-on' : '') });
+    const pick = el('button', {
+      type: 'button',
+      class: 'pm-media-pick',
+      title: on ? '移出截图' : '设为插件截图',
+      'aria-pressed': String(on),
+      onclick: () => toggleShot(m.id),
+    });
+    pick.appendChild(el('img', { src: m.url, alt: m.name || '媒体图片', loading: 'lazy' }));
+    if (on) pick.appendChild(el('span', { class: 'pm-media-check', text: '✓' }));
+    const del = el('button', {
+      type: 'button',
+      class: 'pm-media-del',
+      title: '删除图片',
+      'aria-label': `删除 ${m.name || '图片'}`,
+      onclick: async (e) => {
+        e.stopPropagation();
+        if (!confirm(`确定从媒体库删除「${m.name || m.id}」？已引用该截图的插件会同时移除该图。`)) return;
+        try {
+          await api('/dev/media/' + encodeURIComponent(m.id), { method: 'DELETE' });
+          state.media = state.media.filter((x) => x.id !== m.id);
+          state.shots = state.shots.filter((x) => x !== m.id);
+          toast('图片已删除');
+          renderMediaLib();
+          renderShots();
+        } catch (err) {
+          toast(err.message || '删除失败', 'err');
+        }
+      },
+    }, '×');
+    item.append(pick, el('div', { class: 'pm-media-meta' },
+      el('span', { text: m.name || '未命名' }),
+      el('span', { class: 'pm-hint', text: fmtSize(m.size) }),
+    ), del);
+    els.mediaLib.appendChild(item);
   }
-  return webpSupport;
 }
 
-function dataUrlBytes(u) {
-  const b64 = u.slice(u.indexOf(',') + 1);
-  const pad = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0;
-  return Math.floor((b64.length * 3) / 4) - pad;
-}
-
-function loadImageFile(file) {
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      if (!img.naturalWidth || !img.naturalHeight) reject(new Error('图片尺寸无效'));
-      else resolve(img);
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error('图片无法解析'));
-    };
-    img.src = url;
+function renderShots() {
+  const box = els.shotsBox;
+  if (!box) return;
+  clear(box);
+  const max = state.shotMax || 3;
+  if (!state.shots.length) {
+    box.appendChild(el('p', { class: 'pm-hint', text: `还没有截图（最多 ${max} 张）。可上传新截图或从媒体库选择。` }));
+    return;
+  }
+  state.shots.forEach((id, idx) => {
+    const m = mediaById(id);
+    const item = el('div', { class: 'pm-shot-item' });
+    item.appendChild(el('img', { src: m ? m.url : mediaUrl(id), alt: `截图 ${idx + 1}`, loading: 'lazy' }));
+    item.appendChild(el('span', { class: 'pm-shot-idx', text: `截图 ${idx + 1}` }));
+    item.appendChild(
+      el('button', {
+        type: 'button',
+        class: 'pm-shot-del',
+        'aria-label': `移除截图 ${idx + 1}`,
+        title: '移除',
+        onclick: () => {
+          state.shots.splice(idx, 1);
+          renderShots();
+          renderMediaLib();
+          saveDraftDebounced();
+        },
+      }, '×'),
+    );
+    box.appendChild(item);
   });
 }
 
-/**
- * 把图片处理为固定尺寸 DataURL：
- *   mode='contain'：完整保留内容并居中（Logo 256×256，透明/深色底）
- *   mode='cover'  ：居中裁剪铺满（封面 1200×400，3:1）
- * 优先 WebP（体积小），浏览器不支持时回退 JPEG；逐级降质直到 ≤ maxBytes。
- */
-async function prepareImage(file, { w, h, mode, maxBytes }) {
-  const img = await loadImageFile(file);
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('当前浏览器不支持画布处理');
-  const useWebp = canWebp();
-  const transparent = mode === 'contain' && useWebp;
-  if (!transparent) {
-    ctx.fillStyle = '#0d1117';
-    ctx.fillRect(0, 0, w, h);
+// ---------------- 投稿表单 / 草稿 ----------------
+
+function readFormFields() {
+  const f = els.pluginForm;
+  const val = (name) => (f.elements[name] ? String(f.elements[name].value || '') : '');
+  return {
+    name: val('name'),
+    version: val('version'),
+    slug: val('slug'),
+    category: val('category'),
+    tags: val('tags'),
+    license: val('license'),
+    homepage: val('homepage'),
+    repoUrl: val('repoUrl'),
+    demoUrl: val('demoUrl'),
+    minVersion: val('minVersion'),
+    logo: val('logo'),
+    cover: val('cover'),
+    summary: val('summary'),
+    description: val('description'),
+    changelog: val('changelog'),
+    code: val('code'),
+  };
+}
+
+function writeFormFields(data) {
+  if (!data) return;
+  const f = els.pluginForm;
+  const set = (name, v) => {
+    if (f.elements[name] && v !== undefined && v !== null) f.elements[name].value = String(v);
+  };
+  for (const key of ['name', 'version', 'slug', 'tags', 'license', 'homepage', 'repoUrl', 'demoUrl', 'minVersion', 'summary', 'description', 'changelog', 'code']) {
+    set(key, data[key]);
   }
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  if (mode === 'cover') {
-    const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
-    const sw = w / scale;
-    const sh = h / scale;
-    ctx.drawImage(img, (img.naturalWidth - sw) / 2, (img.naturalHeight - sh) / 2, sw, sh, 0, 0, w, h);
-  } else {
-    const scale = Math.min(w / img.naturalWidth, h / img.naturalHeight);
-    const dw = Math.max(1, Math.round(img.naturalWidth * scale));
-    const dh = Math.max(1, Math.round(img.naturalHeight * scale));
-    ctx.drawImage(img, Math.round((w - dw) / 2), Math.round((h - dh) / 2), dw, dh);
+  if (data.category) {
+    ensureOption(els.categorySelect, data.category);
+    f.elements.category.value = data.category;
   }
-  const mime = useWebp ? 'image/webp' : 'image/jpeg';
-  const qualities = [0.9, 0.82, 0.74, 0.66, 0.58, 0.5, 0.42, 0.34];
-  let last = '';
-  for (const q of qualities) {
-    const out = canvas.toDataURL(mime, q);
-    last = out;
-    if (dataUrlBytes(out) <= maxBytes) return out;
+  if (data.logo) f.elements.logo.value = data.logo;
+  if (data.cover) f.elements.cover.value = data.cover;
+  if (Array.isArray(data.screenshots)) state.shots = data.screenshots.slice(0, state.shotMax || 3);
+}
+
+function ensureOption(select, value) {
+  if (!select || !value) return;
+  const exists = [...select.options].some((o) => o.value === value);
+  if (!exists) select.appendChild(el('option', { value, text: value }));
+}
+
+function setDraftHint(text) {
+  if (els.draftHint) els.draftHint.textContent = text || '';
+}
+
+function readDraft() {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    if (!raw) return null;
+    const obj = JSON.parse(raw);
+    return obj && typeof obj === 'object' ? obj : null;
+  } catch {
+    return null;
   }
-  throw new Error(`压缩后仍有 ${Math.ceil(dataUrlBytes(last) / 1024)}KB，超过限制，请换一张更简洁的图片`);
+}
+
+function saveDraftNow() {
+  if (state.editId) return;
+  const data = readFormFields();
+  // 草稿过大时省略源码，避免超出 localStorage 配额
+  if (data.code && data.code.length > 120_000) data.code = '';
+  data.screenshots = state.shots.slice();
+  data.savedAt = Math.floor(Date.now() / 1000);
+  const empty = !data.name && !data.version && !data.summary && !data.description && !data.code && !data.tags && !state.shots.length && !data.logo && !data.cover;
+  if (empty) {
+    clearDraftStorage();
+    return;
+  }
+  try {
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(data));
+    const d = new Date();
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    setDraftHint(`草稿已自动保存 ${hh}:${mm}`);
+    if (els.clearDraftBtn) els.clearDraftBtn.hidden = false;
+  } catch {
+    setDraftHint('草稿保存失败（存储空间不足）');
+  }
+}
+
+const saveDraftDebounced = debounce(saveDraftNow, 600);
+
+function clearDraftStorage() {
+  try {
+    localStorage.removeItem(DRAFT_KEY);
+  } catch {
+    /* ignore */
+  }
+  setDraftHint('');
+  if (els.clearDraftBtn) els.clearDraftBtn.hidden = true;
+}
+
+function restoreDraft() {
+  if (state.editId) return;
+  const draft = readDraft();
+  if (!draft) return;
+  writeFormFields(draft);
+  renderAssetPreviews();
+  renderShots();
+  updateCodeMeta();
+  if (els.clearDraftBtn) els.clearDraftBtn.hidden = false;
+  setDraftHint('已恢复上次未提交的草稿');
 }
 
 function renderAssetPreviews() {
@@ -1197,6 +1849,7 @@ function bindAssetInput(fileId, hiddenName, clearId, opts, label) {
       const dataUrl = await prepareImage(file, opts);
       els.pluginForm.elements[hiddenName].value = dataUrl;
       renderAssetPreviews();
+      saveDraftDebounced();
       toast(`${label}已就绪（${Math.ceil(dataUrlBytes(dataUrl) / 1024)}KB）`);
     } catch (err) {
       toast(err.message || `${label}处理失败`, 'err');
@@ -1207,11 +1860,240 @@ function bindAssetInput(fileId, hiddenName, clearId, opts, label) {
   $(clearId).addEventListener('click', () => {
     els.pluginForm.elements[hiddenName].value = '';
     renderAssetPreviews();
+    saveDraftDebounced();
   });
 }
 
 bindAssetInput('logoFile', 'logo', 'logoClear', { w: 256, h: 256, mode: 'contain', maxBytes: 64 * 1024 }, 'Logo');
 bindAssetInput('coverFile', 'cover', 'coverClear', { w: 1200, h: 400, mode: 'cover', maxBytes: 192 * 1024 }, '封面');
+
+if (els.shotFile) {
+  els.shotFile.addEventListener('change', async () => {
+    const files = [...(els.shotFile.files || [])];
+    els.shotFile.value = '';
+    if (!files.length) return;
+    const max = state.shotMax || 3;
+    let added = 0;
+    for (const file of files) {
+      if (state.shots.length >= max) {
+        toast(`最多 ${max} 张截图，已忽略多余文件`, 'err');
+        break;
+      }
+      if (!IMAGE_TYPES.includes(file.type)) {
+        toast(`「${file.name}」格式不支持`, 'err');
+        continue;
+      }
+      if (file.size > 8 * 1024 * 1024) {
+        toast(`「${file.name}」超过 8MB`, 'err');
+        continue;
+      }
+      try {
+        toast(`正在压缩截图「${file.name}」…`);
+        const dataUrl = await prepareImage(file, { w: 1280, h: 720, mode: 'cover', maxBytes: 480 * 1024 });
+        const res = await api('/dev/media', {
+          method: 'POST',
+          body: { data: dataUrl, kind: 'screenshot', name: file.name.slice(0, 80), width: 1280, height: 720 },
+        });
+        if (res.media) {
+          state.media = [res.media, ...state.media.filter((m) => m.id !== res.media.id)];
+          state.mediaLoaded = true;
+          state.shots.push(res.media.id);
+          added += 1;
+        }
+      } catch (err) {
+        toast(err.message || `「${file.name}」上传失败`, 'err');
+      }
+    }
+    if (added) {
+      toast(`已上传并加入 ${added} 张截图`);
+      renderShots();
+      renderMediaLib();
+      saveDraftDebounced();
+    }
+  });
+}
+
+if (els.mediaPickBtn) {
+  els.mediaPickBtn.addEventListener('click', async () => {
+    if (!els.mediaLibBox) return;
+    const opening = els.mediaLibBox.hidden;
+    els.mediaLibBox.hidden = !opening;
+    els.mediaPickBtn.textContent = opening ? '收起媒体库' : '从媒体库选择';
+    if (opening) {
+      if (!state.mediaLoaded) renderMediaLib();
+      if (!state.mediaLoaded || !state.media.length) await loadMedia();
+      renderShots();
+    }
+  });
+}
+if (els.mediaLibClose) {
+  els.mediaLibClose.addEventListener('click', () => {
+    if (els.mediaLibBox) els.mediaLibBox.hidden = true;
+    if (els.mediaPickBtn) els.mediaPickBtn.textContent = '从媒体库选择';
+  });
+}
+
+function resetPluginForm() {
+  state.editId = '';
+  state.shots = [];
+  const f = els.pluginForm;
+  f.reset();
+  f.elements.slug.disabled = false;
+  f.elements.editId.value = '';
+  els.pluginFormTitle.textContent = '上传新插件';
+  els.cancelEditBtn.hidden = true;
+  els.pluginFormMsg.textContent = '';
+  els.pluginFormMsg.className = 'pm-form-msg';
+  if (els.mediaLibBox) els.mediaLibBox.hidden = true;
+  if (els.mediaPickBtn) els.mediaPickBtn.textContent = '从媒体库选择';
+  renderAssetPreviews();
+  renderShots();
+  updateCodeMeta();
+}
+
+els.cancelEditBtn.addEventListener('click', () => {
+  resetPluginForm();
+  clearDraftStorage();
+  restoreDraft();
+});
+$('newPluginBtn').addEventListener('click', () => {
+  resetPluginForm();
+  restoreDraft();
+  els.pluginForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+
+function updateCodeMeta() {
+  const codeInput = $('codeInput');
+  const code = codeInput ? codeInput.value || '' : '';
+  const size = new TextEncoder().encode(code).length;
+  $('codeMeta').textContent = code ? `当前源码 ${fmtSize(size)} · ${code.length} 字符` : '尚未填写源码';
+}
+
+$('codeFile').addEventListener('change', async (e) => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  if (f.size > 300 * 1024) {
+    toast('源码文件不能超过 300KB', 'err');
+    e.target.value = '';
+    return;
+  }
+  els.pluginForm.elements.code.value = await f.text();
+  updateCodeMeta();
+  saveDraftDebounced();
+  e.target.value = '';
+});
+els.pluginForm.elements.code.addEventListener('input', updateCodeMeta);
+
+els.pluginForm.addEventListener('input', (e) => {
+  if (e.target && e.target.name === 'code') return;
+  if (state.editId) return;
+  saveDraftDebounced();
+});
+els.pluginForm.addEventListener('change', (e) => {
+  if (e.target && (e.target.type === 'file')) return;
+  if (state.editId) return;
+  saveDraftDebounced();
+});
+
+if (els.clearDraftBtn) {
+  els.clearDraftBtn.addEventListener('click', () => {
+    clearDraftStorage();
+    resetPluginForm();
+    toast('草稿已清空');
+  });
+}
+
+function editPlugin(p) {
+  state.editId = p.id;
+  state.shots = Array.isArray(p.screenshots) ? p.screenshots.slice(0, state.shotMax || 3) : [];
+  const f = els.pluginForm;
+  f.elements.editId.value = p.id;
+  f.elements.name.value = p.name || '';
+  f.elements.version.value = p.version || '';
+  f.elements.slug.value = p.slug || '';
+  f.elements.slug.disabled = true;
+  ensureOption(els.categorySelect, p.category || '工具');
+  f.elements.category.value = p.category || '工具';
+  f.elements.tags.value = (p.tags || []).join(', ');
+  ensureOption(els.licenseSelect, p.license || '');
+  f.elements.license.value = p.license || '';
+  f.elements.homepage.value = p.homepage || '';
+  f.elements.repoUrl.value = p.repoUrl || '';
+  f.elements.demoUrl.value = p.demoUrl || '';
+  f.elements.minVersion.value = p.minVersion || '';
+  f.elements.logo.value = p.logo || '';
+  f.elements.cover.value = p.cover || '';
+  f.elements.summary.value = p.summary || '';
+  f.elements.description.value = p.description || '';
+  f.elements.changelog.value = p.changelog || '';
+  f.elements.code.value = p.code || '';
+  renderAssetPreviews();
+  renderShots();
+  updateCodeMeta();
+  setDraftHint('');
+  if (els.clearDraftBtn) els.clearDraftBtn.hidden = true;
+  els.pluginFormTitle.textContent = `编辑插件：${p.name}`;
+  els.cancelEditBtn.hidden = false;
+  els.pluginFormMsg.textContent = '';
+  els.pluginForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+els.pluginForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = els.pluginForm;
+  const msg = els.pluginFormMsg;
+  msg.textContent = '';
+  msg.className = 'pm-form-msg';
+  const editId = f.elements.editId.value;
+  const fields = readFormFields();
+  const body = {
+    name: fields.name.trim(),
+    version: fields.version.trim(),
+    slug: fields.slug.trim(),
+    category: fields.category,
+    tags: fields.tags,
+    license: fields.license.trim(),
+    homepage: fields.homepage.trim(),
+    repoUrl: fields.repoUrl.trim(),
+    demoUrl: fields.demoUrl.trim(),
+    minVersion: fields.minVersion.trim(),
+    logo: fields.logo || '',
+    cover: fields.cover || '',
+    summary: fields.summary.trim(),
+    description: fields.description,
+    changelog: fields.changelog.trim(),
+    code: fields.code,
+    screenshots: state.shots.slice(0, state.shotMax || 3),
+  };
+  if (!body.name || !body.version || !body.summary || !body.code) {
+    msg.textContent = '请填写插件名称、版本号、简介与源码';
+    msg.classList.add('err');
+    return;
+  }
+  const btn = $('submitPluginBtn');
+  btn.disabled = true;
+  btn.textContent = '提交中…';
+  try {
+    const data = editId
+      ? await api('/dev/plugins/' + encodeURIComponent(editId), { method: 'PUT', body })
+      : await api('/dev/plugins', { method: 'POST', body });
+    msg.textContent = '已提交，等待管理员审核';
+    msg.classList.add('ok');
+    toast(data.plugin && data.plugin.liveVersion ? '新版本已提交审核（线上版本继续运行）' : '插件已提交审核');
+    clearDraftStorage();
+    resetPluginForm();
+    await loadMyPlugins();
+  } catch (err) {
+    msg.textContent = err.message || '提交失败';
+    msg.classList.add('err');
+    toast(err.message || '提交失败', 'err');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '提交审核';
+  }
+});
+
+// ---------------- 设备授权弹窗 ----------------
 
 function formatDeviceCode(code) {
   const raw = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -1267,10 +2149,10 @@ async function decideDevice(decision) {
       els.deviceBody.append(
         el('div', { class: 'pm-device-done' },
           el('strong', { text: '已授权' }),
-          el('p', { class: 'pm-hint', text: '可以关闭此页面，回到 ccw.site 继续使用 VaIMod。' }),
+          el('p', { class: 'pm-hint', text: '可以关闭此窗口，回到客户端继续使用 VaIMod。' }),
         ),
         el('div', { class: 'pm-inline-btns' },
-          el('button', { type: 'button', class: 'pm-btn pm-btn-primary', onclick: () => els.deviceDialog.close() }, '完成'),
+          el('button', { type: 'button', class: 'pm-btn pm-btn-primary', onclick: () => closeDeviceDialog() }, '完成并关闭'),
         ),
       );
     } else {
@@ -1280,7 +2162,7 @@ async function decideDevice(decision) {
           el('p', { class: 'pm-hint', text: '客户端不会获得登录状态。' }),
         ),
         el('div', { class: 'pm-inline-btns' },
-          el('button', { type: 'button', class: 'pm-btn', onclick: () => els.deviceDialog.close() }, '关闭'),
+          el('button', { type: 'button', class: 'pm-btn', onclick: () => closeDeviceDialog() }, '关闭'),
         ),
       );
     }
@@ -1291,11 +2173,37 @@ async function decideDevice(decision) {
       el('p', { class: 'pm-error', text: err.message || '操作失败，请重试' }),
       el('div', { class: 'pm-inline-btns' },
         el('button', { type: 'button', class: 'pm-btn pm-btn-primary', onclick: () => { state.deviceBusy = false; renderDevice(); } }, '重试'),
+        el('button', { type: 'button', class: 'pm-btn pm-btn-ghost', onclick: () => closeDeviceDialog() }, '取消'),
       ),
     );
   } finally {
     state.deviceBusy = false;
   }
+}
+
+function clearDeviceParam() {
+  try {
+    const u = new URL(location.href);
+    let changed = false;
+    if (u.searchParams.has('device')) {
+      u.searchParams.delete('device');
+      changed = true;
+    }
+    if (u.hash && /device=/i.test(u.hash)) {
+      u.hash = '';
+      changed = true;
+    }
+    if (changed) history.replaceState(null, '', u.pathname + u.search + u.hash);
+  } catch {
+    /* ignore */
+  }
+}
+
+function closeDeviceDialog() {
+  if (els.deviceDialog && els.deviceDialog.open) els.deviceDialog.close();
+  state.device = '';
+  state.deviceBusy = false;
+  clearDeviceParam();
 }
 
 function openDeviceDialog() {
@@ -1304,20 +2212,28 @@ function openDeviceDialog() {
   if (!els.deviceDialog.open) els.deviceDialog.showModal();
 }
 
-if (els.deviceClose) els.deviceClose.addEventListener('click', () => els.deviceDialog.close());
+if (els.deviceClose) els.deviceClose.addEventListener('click', closeDeviceDialog);
 if (els.deviceDialog) {
   els.deviceDialog.addEventListener('click', (e) => {
-    if (e.target === els.deviceDialog) els.deviceDialog.close();
+    if (e.target === els.deviceDialog) closeDeviceDialog();
+  });
+  els.deviceDialog.addEventListener('close', () => {
+    state.deviceBusy = false;
+    clearDeviceParam();
   });
 }
+
+// ---------------- 搜索 / 排序 / 初始化 ----------------
 
 els.searchForm.addEventListener('submit', (e) => {
   e.preventDefault();
   state.query = els.searchInput.value.trim();
   state.page = 1;
   loadPlugins();
-  document.getElementById('discover').scrollIntoView({ behavior: 'smooth' });
+  const d = document.getElementById('discover');
+  if (d) d.scrollIntoView({ behavior: 'smooth' });
 });
+
 let searchTimer = null;
 els.searchInput.addEventListener('input', () => {
   clearTimeout(searchTimer);
@@ -1326,8 +2242,9 @@ els.searchInput.addEventListener('input', () => {
     state.query = els.searchInput.value.trim();
     state.page = 1;
     loadPlugins();
-  }, 300);
+  }, 350);
 });
+
 els.sortSelect.addEventListener('change', () => {
   state.sort = els.sortSelect.value;
   state.page = 1;
@@ -1335,22 +2252,40 @@ els.sortSelect.addEventListener('change', () => {
 });
 
 async function init() {
-  const qDevice = new URLSearchParams(location.search).get('device');
+  const sp = new URLSearchParams(location.search);
+  let qDevice = sp.get('device') || '';
+  if (!qDevice && /device=([A-Za-z0-9-]+)/.test(location.hash || '')) {
+    qDevice = /device=([A-Za-z0-9-]+)/.exec(location.hash)[1];
+  }
   if (qDevice) state.device = formatDeviceCode(qDevice);
   try {
-    const [meta, meData] = await Promise.all([api('/meta'), api('/auth/me').catch(() => ({ user: null }))]);
+    const [meta, meData] = await Promise.all([
+      api('/meta'),
+      api('/auth/me').catch(() => ({ user: null })),
+    ]);
     state.meta = meta;
+    state.shotMax = Number(meta.screenshotMax || 3) || 3;
     state.me = meData.user || null;
     if (meta.categories && meta.categories.length) {
       clear(els.categorySelect);
       meta.categories.forEach((c) => els.categorySelect.appendChild(el('option', { value: c, text: c })));
     }
+    if (meta.licenses && meta.licenses.length) {
+      clear(els.licenseSelect);
+      els.licenseSelect.appendChild(el('option', { value: '', text: '未声明' }));
+      meta.licenses.forEach((l) => els.licenseSelect.appendChild(el('option', { value: l, text: l })));
+    }
+    // 记住的账号优先回填，避免每次重复输入
+    prefillRemembered();
+    renderAnnouncement();
     renderStats();
     renderChips();
     renderAuthArea();
     renderDev();
+    renderShots();
     await loadPlugins();
     if (state.me) await loadMyPlugins();
+    if (!state.editId) restoreDraft();
     if (state.device) openDeviceDialog();
     if (location.hash === '#login') openAuth('login');
     if (location.hash === '#register') openAuth('register');

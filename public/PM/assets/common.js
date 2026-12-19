@@ -161,8 +161,26 @@ export function statusLabel(status) {
       published: '已上线',
       rejected: '已驳回',
       offline: '已下架',
+      shielded: '已屏蔽',
     }[status] || status
   );
+}
+
+/** 星级文本：4.6 -> "★★★★★" 的近似展示（四舍五入到整星） */
+export function starText(rating) {
+  const n = Math.max(0, Math.min(5, Math.round(Number(rating) || 0)));
+  return '★★★★★'.slice(0, n) + '☆☆☆☆☆'.slice(0, 5 - n);
+}
+
+/** 精确星级节点：支持半星（宽度裁剪） */
+export function starsNode(rating, extraClass = '') {
+  const value = Math.max(0, Math.min(5, Number(rating) || 0));
+  const wrap = el('span', { class: `pm-stars${extraClass ? ' ' + extraClass : ''}`, 'aria-label': `${value.toFixed(1)} 星`, role: 'img' });
+  wrap.append(
+    el('span', { class: 'pm-stars-bg', text: '★★★★★' }),
+    el('span', { class: 'pm-stars-fg', style: `width:${(value / 5) * 100}%`, text: '★★★★★' }),
+  );
+  return wrap;
 }
 
 let toastTimer = null;

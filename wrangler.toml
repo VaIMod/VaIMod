@@ -9,6 +9,18 @@ binding = "DB"
 database_name = "vaimod-pm"
 database_id = "082ca433-4525-48cf-ad29-65af21b1f5fd"
 
+# v55 分库：内容库（插件 / 版本 / 评价 / 媒体）
+[[d1_databases]]
+binding = "DB_CONTENT"
+database_name = "vaimod-content"
+database_id = "cff66438-92e3-4773-89bb-f564adefa0e9"
+
+# v55 分库：社交库（勋章 / 授予关系）
+[[d1_databases]]
+binding = "DB_SOCIAL"
+database_name = "vaimod-social"
+database_id = "909bd149-e24d-4037-8fa4-dbb7f275a362"
+
 [[kv_namespaces]]
 binding = "KV"
 id = "7cc3e35c5e0d4ae495ff143bc5043cde"

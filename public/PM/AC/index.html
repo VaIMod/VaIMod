@@ -4,14 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>管理后台 — VaIMod</title>
-<meta name="description" content="VaIMod 管理后台：插件审核、用户与角色管理、勋章管理、审计日志。">
+<meta name="description" content="VaIMod 管理后台：插件审核与屏蔽回收站、评价管理、媒体管理、用户与角色管理、勋章管理、公告管理、审计日志。">
 <meta name="theme-color" content="#0d1117">
 <meta name="color-scheme" content="dark light">
 <meta name="robots" content="noindex,nofollow">
 <link rel="icon" type="image/svg+xml" href="/assets/logo.svg">
 <script src="../../assets/theme-init.js"></script>
-<link rel="stylesheet" href="../assets/pm.css?v=54">
-<link rel="stylesheet" href="../assets/admin.css?v=54">
+<link rel="stylesheet" href="../assets/pm.css?v=55">
+<link rel="stylesheet" href="../assets/admin.css?v=55">
 </head>
 <body class="ac-body">
 <div id="acShell" class="ac-shell">
@@ -27,8 +27,11 @@
     <nav class="ac-nav" aria-label="后台导航">
       <button type="button" class="ac-navitem on" data-nav="dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg><span class="ac-navlabel">概览</span></button>
       <button type="button" class="ac-navitem" data-nav="plugins"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2 4.5 7.4v9.2L12 20.8l7.5-4.2V7.4L12 3.2Z"/><path d="M4.8 7.5 12 11.6l7.2-4.1M12 11.6v8.9"/></svg><span class="ac-navlabel">插件审核</span><span id="navPending" class="ac-nav-badge" hidden>0</span></button>
+      <button type="button" class="ac-navitem" data-nav="reviews"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-4 3.5V16H4z"/><path d="m12 8.2.9 1.9 2.1.3-1.5 1.5.4 2.1-1.9-1-1.9 1 .4-2.1-1.5-1.5 2.1-.3z"/></svg><span class="ac-navlabel">评价管理</span></button>
+      <button type="button" class="ac-navitem" data-nav="media"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.8"/><path d="m4 18 5-5 4 4 3-3 4 4"/></svg><span class="ac-navlabel">媒体管理</span></button>
       <button type="button" class="ac-navitem" data-nav="users"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.2 20a5.8 5.8 0 0 1 11.6 0"/><path d="M16 5.2a3.2 3.2 0 0 1 0 5.6M17.4 14.6A5.4 5.4 0 0 1 20.8 20"/></svg><span class="ac-navlabel">用户管理</span></button>
       <button type="button" class="ac-navitem" data-nav="medals"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="5"/><path d="M8.5 13.5 7 21l5-2.5L17 21l-1.5-7.5"/></svg><span class="ac-navlabel">勋章管理</span></button>
+      <button type="button" class="ac-navitem" data-nav="announcements"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4l2 1h2v4h2v-4h2l6 3V6l-6 3H6z"/></svg><span class="ac-navlabel">公告管理</span></button>
       <button type="button" class="ac-navitem" data-nav="audit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h6M9 16h6"/></svg><span class="ac-navlabel">审计日志</span></button>
     </nav>
     <div class="ac-side-foot">
@@ -71,6 +74,9 @@
             <div class="ac-stat pm-skel" aria-hidden="true"></div>
             <div class="ac-stat pm-skel" aria-hidden="true"></div>
             <div class="ac-stat pm-skel" aria-hidden="true"></div>
+            <div class="ac-stat pm-skel" aria-hidden="true"></div>
+            <div class="ac-stat pm-skel" aria-hidden="true"></div>
+            <div class="ac-stat pm-skel" aria-hidden="true"></div>
           </div>
           <div class="ac-grid-2">
             <div class="ac-card">
@@ -93,7 +99,7 @@
           <div class="ac-page-head">
             <div>
               <h2 class="ac-section-title">插件审核</h2>
-              <p>审核开发者提交的新插件与版本更新，通过后立即上线；已上线插件可随时下架或重新上架。</p>
+              <p>审核开发者提交的新插件与版本更新，通过后立即上线；已上线插件可随时下架、重新上架、编辑信息或屏蔽审核（屏蔽后进入回收站，可随时恢复）。</p>
             </div>
           </div>
           <div class="ac-plugins-filter">
@@ -103,6 +109,7 @@
               <button type="button" class="pm-chip" data-status="published">已上线</button>
               <button type="button" class="pm-chip" data-status="rejected">已驳回</button>
               <button type="button" class="pm-chip" data-status="offline">已下架</button>
+              <button type="button" class="pm-chip" data-status="trash">屏蔽回收站</button>
             </div>
             <form id="adminSearchForm" class="pm-inline-form">
               <input id="adminSearchInput" type="search" placeholder="搜索插件 / slug / 作者" aria-label="搜索插件">
@@ -138,16 +145,68 @@
           <div id="medalList" class="ac-medals" aria-live="polite"></div>
         </section>
 
+        <section id="page-reviews" class="ac-page" hidden>
+          <div class="ac-page-head">
+            <div>
+              <h2 class="ac-section-title">评价管理</h2>
+              <p>查看插件评价，可按评分筛选或搜索评价内容 / 用户；删除违规评价会自动重算插件评分。</p>
+            </div>
+            <form id="reviewSearchForm" class="pm-inline-form">
+              <input id="reviewSearchInput" type="search" placeholder="搜索评价内容 / 回复 / 用户" aria-label="搜索评价">
+              <button type="submit" class="pm-btn pm-btn-sm">搜索</button>
+            </form>
+          </div>
+          <div class="pm-chips" id="reviewRatingChips" style="margin-bottom:12px">
+            <button type="button" class="pm-chip on" data-rating="">全部评分</button>
+            <button type="button" class="pm-chip" data-rating="5">5 星</button>
+            <button type="button" class="pm-chip" data-rating="4">4 星</button>
+            <button type="button" class="pm-chip" data-rating="3">3 星</button>
+            <button type="button" class="pm-chip" data-rating="2">2 星</button>
+            <button type="button" class="pm-chip" data-rating="1">1 星</button>
+          </div>
+          <div id="reviewList" class="ac-table ac-reviews" aria-live="polite"></div>
+          <div id="reviewPager" class="pm-pager"></div>
+        </section>
+
+        <section id="page-media" class="ac-page" hidden>
+          <div class="ac-page-head">
+            <div>
+              <h2 class="ac-section-title">媒体管理</h2>
+              <p>管理投稿上传的插件截图与图片（存于内容库 DB_CONTENT）；删除图片会同步从引用它的插件截图中移除。</p>
+            </div>
+            <form id="mediaSearchForm" class="pm-inline-form">
+              <input id="mediaSearchInput" type="search" placeholder="搜索图片名称 / ID" aria-label="搜索媒体">
+              <button type="submit" class="pm-btn pm-btn-sm">搜索</button>
+            </form>
+          </div>
+          <div id="mediaGrid" class="ac-media-grid" aria-live="polite"></div>
+          <div id="mediaPager" class="pm-pager"></div>
+        </section>
+
+        <section id="page-announcements" class="ac-page" hidden>
+          <div class="ac-page-head">
+            <div>
+              <h2 class="ac-section-title">公告管理</h2>
+              <p>公告展示在插件集市顶部横幅（仅展示最新一条生效公告）；可设置类型、启用状态与过期时间。</p>
+            </div>
+            <button type="button" id="newAnnBtn" class="pm-btn pm-btn-primary pm-btn-sm">新建公告</button>
+          </div>
+          <div id="annList" class="ac-ann-list" aria-live="polite"></div>
+        </section>
+
         <section id="page-audit" class="ac-page" hidden>
           <div class="ac-page-head">
             <div>
               <h2 class="ac-section-title">审计日志</h2>
-              <p>记录插件审核、角色调整、封禁、勋章授予与账号安全相关操作。</p>
+              <p>记录插件审核、评价与媒体操作、公告发布、角色调整、封禁、勋章授予与账号安全相关操作。</p>
             </div>
           </div>
           <div class="pm-chips" id="auditChips" style="margin-bottom:12px">
             <button type="button" class="pm-chip on" data-kind="">全部</button>
             <button type="button" class="pm-chip" data-kind="plugin">插件</button>
+            <button type="button" class="pm-chip" data-kind="review">评价</button>
+            <button type="button" class="pm-chip" data-kind="media">媒体</button>
+            <button type="button" class="pm-chip" data-kind="announcement">公告</button>
             <button type="button" class="pm-chip" data-kind="user">用户</button>
             <button type="button" class="pm-chip" data-kind="medal">勋章</button>
             <button type="button" class="pm-chip" data-kind="auth">账号</button>
@@ -198,6 +257,61 @@
   </div>
 </dialog>
 
-<script type="module" src="../assets/admin.js?v=54"></script>
+<dialog id="annDialog" class="pm-dialog">
+  <div class="pm-dialog-card">
+    <button type="button" class="pm-close" id="annClose" aria-label="关闭">×</button>
+    <h2 id="annDialogTitle" class="pm-dialog-title">新建公告</h2>
+    <form id="annForm" class="pm-form">
+      <input type="hidden" name="id" value="">
+      <label class="pm-field"><span>公告标题 *（2-80 字符）</span><input name="title" maxlength="80" required placeholder="例如：插件集市维护通知"></label>
+      <label class="pm-field"><span>公告内容（可选，1000 字符内）</span><textarea name="content" rows="3" maxlength="1000" placeholder="补充说明，展示在标题后"></textarea></label>
+      <label class="pm-field"><span>类型</span>
+        <select name="kind">
+          <option value="info">普通通知（蓝色）</option>
+          <option value="success">好消息 / 上线（绿色）</option>
+          <option value="warn">重要提醒（琥珀色）</option>
+        </select>
+      </label>
+      <label class="pm-field"><span>过期时间（可选，留空表示长期有效）</span><input name="expiresAt" type="datetime-local"></label>
+      <label class="pm-check"><input type="checkbox" name="active" checked><span>启用（立即在集市横幅展示）</span></label>
+      <div class="ac-ud-row">
+        <button type="submit" class="pm-btn pm-btn-primary" id="annSaveBtn">保存公告</button>
+        <button type="button" class="pm-btn pm-btn-ghost" id="annCancelBtn">取消</button>
+      </div>
+      <p id="annFormMsg" class="pm-error" role="alert" hidden></p>
+    </form>
+  </div>
+</dialog>
+
+<dialog id="editPluginDialog" class="pm-dialog pm-dialog-wide">
+  <div class="pm-dialog-card">
+    <button type="button" class="pm-close" id="editPluginClose" aria-label="关闭">×</button>
+    <h2 id="editPluginTitle" class="pm-dialog-title">编辑插件信息</h2>
+    <form id="editPluginForm" class="pm-form ac-edit-plugin-form">
+      <input type="hidden" name="id" value="">
+      <div class="ac-edit-grid">
+        <label class="pm-field"><span>插件名称 *（2-60 字符）</span><input name="name" maxlength="60" required></label>
+        <label class="pm-field"><span>分类</span><select name="category" id="editPluginCategory"></select></label>
+        <label class="pm-field span2"><span>一句话简介 *（4-240 字符）</span><input name="summary" maxlength="240" required></label>
+        <label class="pm-field"><span>标签（逗号或空格分隔，最多 8 个）</span><input name="tags" maxlength="160"></label>
+        <label class="pm-field"><span>开源协议</span><select name="license" id="editPluginLicense"></select></label>
+        <label class="pm-field"><span>项目主页（https）</span><input name="homepage" type="url" maxlength="300"></label>
+        <label class="pm-field"><span>源码仓库（https）</span><input name="repoUrl" type="url" maxlength="300"></label>
+        <label class="pm-field"><span>在线演示（https）</span><input name="demoUrl" type="url" maxlength="300"></label>
+        <label class="pm-field"><span>最低 VaIMod 版本（a.b.c）</span><input name="minVersion" maxlength="20"></label>
+        <label class="pm-field span2"><span>详细介绍（5000 字内）</span><textarea name="description" rows="4" maxlength="5000"></textarea></label>
+        <label class="pm-field span2"><span>更新日志（1000 字内）</span><input name="changelog" maxlength="1000"></label>
+      </div>
+      <div class="ac-ud-row">
+        <button type="submit" class="pm-btn pm-btn-primary" id="editPluginSaveBtn">保存修改</button>
+        <button type="button" class="pm-btn pm-btn-ghost" id="editPluginCancelBtn">取消</button>
+        <button type="button" class="pm-btn pm-btn-danger" id="editPluginDeleteBtn" hidden>删除插件</button>
+      </div>
+      <p id="editPluginMsg" class="pm-error" role="alert" hidden></p>
+    </form>
+  </div>
+</dialog>
+
+<script type="module" src="../assets/admin.js?v=55"></script>
 </body>
 </html>

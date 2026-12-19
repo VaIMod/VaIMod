@@ -110,24 +110,11 @@
     if (device.phase === 'loading' || device.phase === 'waiting') return;
     stopDeviceTimer();
     device = { phase: 'loading', userCode: '', verificationUri: '', error: '' };
-    let popup: Window | null = null;
-    try {
-      popup = window.open('about:blank', '_blank');
-    } catch {
-      popup = null;
-    }
     try {
       const info = await beginDeviceLogin();
       deviceCode = info.deviceCode;
       deviceExpires = Date.now() + info.expiresIn * 1000;
       device = { phase: 'waiting', userCode: info.userCode, verificationUri: info.verificationUri, error: '' };
-      if (popup) {
-        try {
-          popup.location.href = info.verificationUri;
-        } catch {
-          /* ignore */
-        }
-      }
       const tick = async () => {
         if (!deviceCode) return;
         if (Date.now() > deviceExpires) {
@@ -158,13 +145,6 @@
       deviceTimer = setInterval(tick, info.interval * 1000);
       void tick();
     } catch (e) {
-      if (popup) {
-        try {
-          popup.close();
-        } catch {
-          /* ignore */
-        }
-      }
       device = { phase: 'error', userCode: '', verificationUri: '', error: e instanceof Error ? e.message : String(e) };
     }
   }

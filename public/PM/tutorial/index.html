@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>从零制作插件教程 — VaIMod 插件集市</title>
+<meta name="description" content="VaIMod 插件制作教程：从零编写一个变量批量整理插件，上传试装、本地调试、提交审核并上线到插件集市。">
+<meta name="theme-color" content="#0d1117">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" type="image/svg+xml" href="/assets/logo.svg">
+<script src="/assets/theme-init.js"></script>
+<link rel="stylesheet" href="../assets/pm.css?v=55">
+<style>
+  .doc-wrap{width:100%;max-width:900px;min-width:0;margin:0 auto;padding:28px 20px 60px}
+  .doc-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:22px}
+  .doc-crumb{font-size:12.5px;color:var(--dim)}
+  .doc-crumb a{color:var(--blue)}
+  .doc-title{font-size:30px;font-weight:800;letter-spacing:-.02em;line-height:1.25}
+  .doc-lead{color:var(--dim);font-size:14px;line-height:1.75;margin:8px 0 20px;max-width:76ch}
+  .doc-toc{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:24px}
+  .doc-toc a{padding:5px 11px;border:1px solid var(--hair);border-radius:999px;font-size:12.5px;color:var(--ink-soft-2);background:var(--surface-1)}
+  .doc-toc a:hover{border-color:var(--blue-border);color:var(--blue-hi)}
+  .doc-sec{margin:26px 0;scroll-margin-top:76px}
+  .doc-sec h2{font-size:19px;font-weight:800;margin-bottom:8px;letter-spacing:-.01em}
+  .doc-sec h3{font-size:15px;font-weight:700;margin:14px 0 6px}
+  .doc-sec p,.doc-sec li{font-size:14px;line-height:1.8;color:var(--ink-soft-2);overflow-wrap:break-word}
+  .doc-sec ul,.doc-sec ol{padding-left:22px;margin:6px 0}
+  .doc-sec li{margin:3px 0}
+  .doc-sec code{font-family:var(--mono);font-size:12.5px;padding:1px 5px;border-radius:5px;background:var(--surface-3);border:1px solid var(--hair);color:var(--ink)}
+  .doc-sec :not(pre) > code{overflow-wrap:anywhere;word-break:break-word}
+  .doc-sec pre{font-family:var(--mono);font-size:12.5px;line-height:1.65;padding:13px 15px;border-radius:12px;background:var(--bg-deep);border:1px solid var(--hair);overflow:auto;margin:10px 0;color:var(--ink-soft)}
+  .doc-sec pre code{background:transparent;border:0;padding:0;font-size:inherit}
+  .doc-note{padding:11px 14px;border:1px solid var(--blue-border);border-radius:11px;background:var(--blue-wash);font-size:13px;line-height:1.7;margin:10px 0}
+  .doc-steps{counter-reset:step;display:flex;flex-direction:column;gap:12px;margin:12px 0}
+  .doc-step{position:relative;padding:14px 16px 14px 52px;border:1px solid var(--hair);border-radius:12px;background:var(--surface-1)}
+  .doc-step::before{counter-increment:step;content:counter(step);position:absolute;left:14px;top:14px;width:26px;height:26px;border-radius:8px;background:var(--blue);color:#fff;font-weight:800;font-size:13px;display:flex;align-items:center;justify-content:center}
+  .doc-step h3{margin:0 0 4px;font-size:15px}
+  .doc-btnrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+  @media (max-width:640px){.doc-title{font-size:24px}.doc-wrap{padding:20px 14px 48px}}
+</style>
+</head>
+<body>
+<header class="pm-top">
+  <div class="pm-wrap pm-top-in">
+    <div class="pm-brand"><a href="/PM/" aria-label="VaIMod 插件集市"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="pmlg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4493f8"/><stop offset="1" stop-color="#1f6feb"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#pmlg)"/><path d="M9 10.5 L16 22 L23 10.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="23" cy="10.5" r="2" fill="#fff"/></svg><span class="bt">Va<b>I</b>Mod</span></a><span class="pm-brand-sub">制作教程</span></div>
+    <nav class="pm-nav" aria-label="文档导航">
+      <a href="/PM/">插件集市</a>
+      <a href="/PM/docs/">制作文档</a>
+      <a href="/PM/tutorial/" class="on">制作教程</a>
+      <a href="/PM/#dev">开发者中心</a>
+    </nav>
+    <div class="pm-top-tools">
+      <div class="theme-switch pm-theme-switch" role="group" aria-label="主题">
+        <button type="button" data-theme-set="light" title="浅色" aria-label="浅色主题" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></button>
+        <button type="button" data-theme-set="dark" title="深色" aria-label="深色主题" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg></button>
+        <button type="button" data-theme-set="system" title="跟随系统" aria-label="跟随系统主题" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="doc-wrap">
+  <div class="doc-top">
+    <div class="doc-crumb"><a href="/PM/">插件集市</a> / 制作教程</div>
+    <a class="pm-btn pm-btn-sm pm-btn-primary" href="/PM/#dev">去开发者中心投稿</a>
+  </div>
+  <h1 class="doc-title">从零制作你的第一个 VaIMod 插件</h1>
+  <p class="doc-lead">本教程带你做一个真实可用的小插件：<b>「变量整理助手」</b>——读取作品中的变量列表，按名称排序展示，支持一键复制变量摘要，并把偏好保存在插件私有存储里。完成后你会掌握：插件清单、内容区 HTML/CSS、ctx API、清理函数、本地调试、投稿上线全流程。</p>
+
+  <nav class="doc-toc" aria-label="目录">
+    <a href="#s1">1. 准备</a>
+    <a href="#s2">2. 写清单</a>
+    <a href="#s3">3. 界面与样式</a>
+    <a href="#s4">4. 逻辑与清理</a>
+    <a href="#s5">5. 本地调试</a>
+    <a href="#s6">6. 投稿上线</a>
+    <a href="#s7">7. 发布新版本</a>
+    <a href="#s8">8. 检查清单</a>
+  </nav>
+
+  <section id="s1" class="doc-sec">
+    <h2>1. 准备工作</h2>
+    <div class="doc-steps">
+      <div class="doc-step"><h3>一个编辑器</h3><p>VS Code、记事本或任何能保存 UTF-8 文本的工具都可以；插件就是单个 <code>.js</code> 文件。</p></div>
+      <div class="doc-step"><h3>一个账号</h3><p>在 <a class="pm-link" href="/PM/">插件集市</a> 注册并登录，登录后可进入「开发者中心」下载、试装与投稿。</p></div>
+      <div class="doc-step"><h3>了解插件结构</h3><p>先快速浏览 <a class="pm-link" href="/PM/docs/">制作文档</a> 的字段表与 ctx API 部分。</p></div>
+    </div>
+  </section>
+
+  <section id="s2" class="doc-sec">
+    <h2>2. 先写插件清单与基本结构</h2>
+    <p>新建文件 <code>var-helper.plugin.js</code>，先写一个能运行的最小骨架：</p>
+    <pre><code>VaIMod.plugin({
+  type: 'ext',
+  id: 'var-helper',
+  name: '变量整理',
+  version: '1.0.0',
+  author: '你的名字',
+  desc: '按名称排序查看作品变量，一键复制变量摘要',
+
+  // 市场元信息（集市投稿页可再补充分类/协议/链接等）
+  market: {
+    category: '变量',
+    tags: ['变量', '整理', '摘要'],
+    icon: 'V',
+  },
+
+  // 异步加载：等作品变量就绪再执行 code
+  async: {
+    waitVm: true,
+    aspect: 'vars',
+  },
+
+  html: `
+    &lt;div class="vh"&gt;
+      &lt;div class="vh-bar"&gt;
+        &lt;input class="vh-search" type="search" placeholder="搜索变量名…" aria-label="搜索变量"&gt;
+        &lt;button class="vh-copy" type="button"&gt;复制摘要&lt;/button&gt;
+      &lt;/div&gt;
+      &lt;div class="vh-list" data-list&gt;&lt;/div&gt;
+    &lt;/div&gt;
+  `,
+
+  code(ctx) {
+    // 第 4 节实现
+  },
+});</code></pre>
+    <div class="doc-note"><code>id</code> 必须全局唯一，建议使用「前缀-用途」格式；后续发布无法修改 <code>id</code> 与 <code>slug</code>。</div>
+  </section>
+
+  <section id="s3" class="doc-sec">
+    <h2>3. 写界面与样式</h2>
+    <p><code>css</code> 会被自动加上 <code>#vmp-var-helper</code> 前缀，不会影响其他插件或主面板。把下面样式加入 <code>css</code> 字段：</p>
+    <pre><code>css: `
+  .vh { display: flex; flex-direction: column; gap: 10px; }
+  .vh-bar { display: flex; gap: 8px; }
+  .vh-search { flex: 1 1 auto; padding: 8px 10px; border-radius: 8px;
+    border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.05); color: inherit; }
+  .vh-copy { padding: 8px 14px; border: 0; border-radius: 8px; cursor: pointer;
+    background: var(--svp-primary, #4da3ff); color: #fff; font-weight: 600; }
+  .vh-list { display: flex; flex-direction: column; gap: 6px; }
+  .vh-row { display: flex; justify-content: space-between; gap: 8px; padding: 7px 10px;
+    border-radius: 8px; background: rgba(255,255,255,.05); }
+  .vh-name { font-weight: 600; }
+  .vh-val { color: var(--svp-primary, #4da3ff); max-width: 55%; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; }
+`,</code></pre>
+  </section>
+
+  <section id="s4" class="doc-sec">
+    <h2>4. 写逻辑：读取变量、搜索、复制、记住偏好</h2>
+    <p>在 <code>code(ctx)</code> 中实现功能。注意：订阅变量后必须返回清理函数，避免刷新或切换标签页后重复触发。</p>
+    <pre><code>code(ctx) {
+  const root = ctx.root;
+  const listEl = root.querySelector('[data-list]');
+  const searchEl = root.querySelector('.vh-search');
+  const copyEl = root.querySelector('.vh-copy');
+
+  // 读取上次保存的搜索词（插件私有存储）
+  let keyword = ctx.store.get('keyword', '');
+  searchEl.value = keyword;
+
+  let offVars = null;
+  let variables = [];
+
+  function render() {
+    const kw = keyword.trim().toLowerCase();
+    const rows = variables
+      .filter((v) => !kw || String(v.name || '').toLowerCase().includes(kw))
+      .sort((a, b) => String(a.name).localeCompare(String(b.name), 'zh-CN'));
+
+    listEl.innerHTML = '';
+    if (!rows.length) {
+      const p = document.createElement('p');
+      p.textContent = kw ? '没有匹配的变量' : '当前作品还没有变量';
+      listEl.appendChild(p);
+      return;
+    }
+    for (const v of rows) {
+      const row = document.createElement('div');
+      row.className = 'vh-row';
+      const name = document.createElement('span');
+      name.className = 'vh-name';
+      name.textContent = v.name || v.id;
+      const val = document.createElement('span');
+      val.className = 'vh-val';
+      val.textContent = String(v.value ?? '');
+      row.append(name, val);
+      listEl.appendChild(row);
+    }
+  }
+
+  function refresh() {
+    variables = typeof ctx.variables === 'function' ? ctx.variables() || [] : [];
+    render();
+  }
+
+  searchEl.addEventListener('input', () =&gt; {
+    keyword = searchEl.value;
+    ctx.store.set('keyword', keyword); // 保存偏好
+    render();
+  });
+
+  copyEl.addEventListener('click', async () =&gt; {
+    const text = variables
+      .map((v) =&gt; `${v.name || v.id} = ${String(v.value ?? '')}`)
+      .sort()
+      .join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      ctx.toast(`已复制 ${variables.length} 个变量`);
+    } catch {
+      ctx.toast('复制失败，请检查浏览器剪贴板权限');
+    }
+  });
+
+  if (typeof ctx.onVariables === 'function') {
+    offVars = ctx.onVariables(refresh);
+  }
+  refresh();
+
+  // 清理函数：插件卸载 / 刷新 / 切换时自动执行
+  return () =&gt; {
+    if (typeof offVars === 'function') offVars();
+  };
+}</code></pre>
+    <div class="doc-note"><code>ctx.store</code> 用于保存插件私有偏好；不要使用 <code>localStorage</code>（会触发扫描警告且与其他作品数据混在一起）。复制摘要使用 <code>navigator.clipboard</code>，属于正常浏览器 API。</div>
+  </section>
+
+  <section id="s5" class="doc-sec">
+    <h2>5. 本地调试与试装</h2>
+    <ol>
+      <li>保存文件为 <code>var-helper.plugin.js</code>（编码 UTF-8）。</li>
+      <li>打开 VaIMod 主面板 → 设置（齿轮）→ 插件 → 「上传插件 JS」，选择该文件。</li>
+      <li>切到「变量整理」标签页；打开一个含变量的作品，检查列表、搜索、复制是否正常。</li>
+      <li>点击面板「刷新」按钮，确认变量重新读取且没有重复订阅（控制台无重复日志）。</li>
+      <li>卸载重装一次，确认 <code>ctx.store</code> 偏好按预期保留 / 清除。</li>
+    </ol>
+    <p>调试建议：在关键分支加 <code>console.log('[var-helper]', ...)</code>，打开开发者工具查看；发布前可删除调试日志。</p>
+  </section>
+
+  <section id="s6" class="doc-sec">
+    <h2>6. 投稿到插件集市</h2>
+    <div class="doc-steps">
+      <div class="doc-step"><h3>打开开发者中心</h3><p>登录 <a class="pm-link" href="/PM/#dev">插件集市开发者中心</a>，点击「新建投稿」。</p></div>
+      <div class="doc-step"><h3>填写元信息</h3><p>名称填「变量整理」，版本 <code>1.0.0</code>，分类选「变量」，标签如 <code>变量, 整理, 摘要</code>；按需填写许可协议、主页、源码仓库、在线演示和最低 VaIMod 版本。</p></div>
+      <div class="doc-step"><h3>上传素材</h3><p>上传 256×256 Logo 与 3:1 封面（会自动压缩）；截图区最多上传 3 张截图，会自动压缩后存入你的媒体库，之后也可以从媒体库复用。</p></div>
+      <div class="doc-step"><h3>填写简介与源码</h3><p>写入一句话简介和详细介绍，粘贴源码或选择本地 <code>.js</code> 文件载入；表单会自动保存草稿。</p></div>
+      <div class="doc-step"><h3>提交并等待审核</h3><p>点击「提交审核」。管理员会检查源码、扫描报告与素材；通过后插件立即上线，并在「我的插件」里提供可复制的安装 URL。</p></div>
+    </div>
+    <div class="doc-note">若被驳回，审核备注会显示在「我的插件」卡片上；按备注修改后点击「修改重提」即可，版本号保持不变也可以。</div>
+  </section>
+
+  <section id="s7" class="doc-sec">
+    <h2>7. 发布新版本</h2>
+    <ol>
+      <li>在源码中修改 <code>version</code>（例如 <code>1.1.0</code>），保留原 <code>id</code> 不变。</li>
+      <li>在「我的插件」点击「编辑内容」，修改版本号、更新日志和源码，提交审核。</li>
+      <li>审核通过前，线上继续运行旧版本；通过后自动切换为新版本，详情页「版本记录」会保留历史版本。</li>
+      <li>版本号不能与历史版本重复，也不能与当前线上版本相同。</li>
+    </ol>
+  </section>
+
+  <section id="s8" class="doc-sec">
+    <h2>8. 发布前检查清单</h2>
+    <ul>
+      <li>源码中没有 <code>eval</code>、<code>new Function</code>、<code>document.cookie</code>、动态 <code>import()</code>、<code>innerHTML</code> 拼接用户输入等高危写法。</li>
+      <li>所有订阅（<code>onVariables</code> / <code>onSettings</code>）都在清理函数中取消。</li>
+      <li>没有硬编码外部 URL；如需联网请求，确认目标可信并在审核备注中说明用途。</li>
+      <li>提供完整的名称、简介、分类、Logo、截图与更新日志。</li>
+      <li>在真实作品中验证空数据、大量变量、快速切换标签页等场景。</li>
+    </ul>
+    <div class="doc-btnrow">
+      <a class="pm-btn pm-btn-primary" href="/PM/#dev">去投稿第一个插件 →</a>
+      <a class="pm-btn pm-btn-ghost" href="/PM/docs/">查看完整制作文档</a>
+      <a class="pm-btn pm-btn-ghost" href="/PM/">返回插件集市</a>
+    </div>
+  </section>
+</main>
+
+<footer class="pm-foot">
+  <div class="pm-wrap pm-foot-in">
+    <span>© <span id="yr"></span> VaIMod · 插件集市</span>
+    <span class="pm-foot-links">
+      <a href="/PM/">插件集市</a>
+      <a href="/PM/docs/">制作文档</a>
+      <a href="https://vaimod.pages.dev/">返回官网</a>
+    </span>
+  </div>
+</footer>
+<script type="module">
+  document.getElementById('yr').textContent = String(new Date().getFullYear());
+</script>
+</body>
+</html>
