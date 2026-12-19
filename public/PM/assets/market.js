@@ -490,6 +490,13 @@ async function onRegisterSubmit(e) {
   const btn = $('registerBtn');
   btn.disabled = true;
   btn.textContent = '注册中…';
+  const avatarUrl = String(fd.get('avatar') || '').trim();
+  if (avatarUrl && !/^https:\/\/[^\s"'<>]+$/i.test(avatarUrl)) {
+    setAuthError('头像 URL 必须以 https:// 开头');
+    btn.disabled = false;
+    btn.textContent = '注册并登录';
+    return;
+  }
   try {
     const data = await api('/auth/register', {
       method: 'POST',
@@ -498,6 +505,7 @@ async function onRegisterSubmit(e) {
         email: String(fd.get('email') || '').trim(),
         displayName: String(fd.get('displayName') || '').trim(),
         password,
+        avatar: avatarUrl || undefined,
         turnstileToken: state.tsToken,
       },
     });

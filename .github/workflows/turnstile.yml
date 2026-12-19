@@ -30,7 +30,7 @@ jobs:
           ACTION: ${{ inputs.action }}
           EXTRA_DOMAINS: ${{ inputs.domains }}
           SESSION_MINUTES: ${{ inputs.session_minutes }}
-          TARGET_SITEKEYS: '0x4AAAAAAG14P2u_lI1qZs7j,0x4AAAAAAG3PVqO4XKjlX1OZ'
+          TARGET_SITEKEYS: '0x4AAAAAAG18LoEQHA5BXOjE,0x4AAAAAAG14P2u_lI1qZs7j,0x4AAAAAAG3PVqO4XKjlX1OZ'
         run: |
           set -euo pipefail
           BASE="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT}/challenges"

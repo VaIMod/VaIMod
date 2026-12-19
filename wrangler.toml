@@ -46,5 +46,10 @@ binding = "KV_CACHE"
 id = "007abc9407c142318c6d7e2165fd6f24"
 
 [vars]
-TURNSTILE_SITE_KEY = "0x4AAAAAAG14P2u_lI1qZs7j"
+# 主站组件：使用与 Pages 环境变量 TURNSTILE_SECRET_KEY 配对的组件（v56 起生效）。
+# 注意：v57 曾换成 0x4AAAAAAG14P2u_lI1qZs7j，但 Pages 里的主站 secret 没有同步更新，
+# 导致 siteverify 返回 invalid-input-secret（登录报「人机验证服务配置异常」）。
+# 换新组件时必须同时更新 Pages 的 TURNSTILE_SECRET_KEY（CI 目前只同步 ADMIN secret）。
+TURNSTILE_SITE_KEY = "0x4AAAAAAG18LoEQHA5BXOjE"
+# 独立管理后台（vmacp）专属组件，secret 由 CI 从 GitHub secret TURNSTILE_SECRET_KEY_ADMIN 同步。
 TURNSTILE_SITE_KEY_ADMIN = "0x4AAAAAAG3PVqO4XKjlX1OZ"

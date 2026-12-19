@@ -9,7 +9,7 @@
 <meta name="color-scheme" content="dark light">
 <link rel="icon" type="image/svg+xml" href="/assets/logo.svg">
 <script src="../assets/theme-init.js"></script>
-<link rel="stylesheet" href="./assets/pm.css?v=59">
+<link rel="stylesheet" href="./assets/pm.css?v=60">
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
 </head>
 <body>
@@ -251,6 +251,7 @@
         <small id="passHint" class="pm-hint">至少 8 位，同时包含字母与数字</small>
       </label>
       <label class="pm-field"><span>确认密码 *</span><input name="confirm" type="password" autocomplete="new-password" required maxlength="128"></label>
+      <label class="pm-field"><span>头像 URL（可选，https:// 开头）</span><input name="avatar" type="url" inputmode="url" maxlength="500" placeholder="https://… 也可以注册后在资料页上传"></label>
       <button type="submit" class="pm-btn pm-btn-primary" id="registerBtn">注册并登录</button>
     </form>
     <p id="authError" class="pm-error" role="alert" hidden></p>
@@ -279,7 +280,7 @@
   </div>
 </dialog>
 
-<script type="module" src="./assets/market.js?v=59"></script>
-<script src="./assets/nav.js?v=59" defer></script>
+<script type="module" src="./assets/market.js?v=60"></script>
+<script src="./assets/nav.js?v=60" defer></script>
 </body>
 </html>

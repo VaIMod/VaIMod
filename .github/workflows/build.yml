@@ -134,14 +134,20 @@ jobs:
         continue-on-error: true
         env:
           TS_ADMIN: ${{ secrets.TURNSTILE_SECRET_KEY_ADMIN }}
+          TS_MAIN: ${{ secrets.TURNSTILE_SECRET_KEY }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          if [ -z "$TS_ADMIN" ]; then
+          if [ -n "$TS_ADMIN" ]; then
+            printf '%s' "$TS_ADMIN" | npx --yes wrangler@4 pages secret put TURNSTILE_SECRET_KEY_ADMIN --project-name=vaimod
+          else
             echo "::notice::未配置 TURNSTILE_SECRET_KEY_ADMIN，跳过（独立后台登录将提示人机验证未配置）"
-            exit 0
           fi
-          printf '%s' "$TS_ADMIN" | npx --yes wrangler@4 pages secret put TURNSTILE_SECRET_KEY_ADMIN --project-name=vaimod
+          if [ -n "$TS_MAIN" ]; then
+            printf '%s' "$TS_MAIN" | npx --yes wrangler@4 pages secret put TURNSTILE_SECRET_KEY --project-name=vaimod
+          else
+            echo "::notice::未配置 TURNSTILE_SECRET_KEY（主站组件密钥），沿用 Pages 现有值"
+          fi
 
       - name: Deploy to Cloudflare Pages
         if: steps.cf.outputs.ready == 'true'
