@@ -145,4 +145,113 @@
       .catch(function () {
               });
   });
+
+  // ---- 主站登录状态（同源 Cookie 调用 /PM/api/auth/me）----
+  (function initSiteAuth() {
+    var tools = document.querySelector('header.top .hdr-tools');
+    if (!tools || !window.fetch) return;
+    var box = document.createElement('div');
+    box.id = 'siteAuth';
+    box.className = 'site-auth';
+    box.setAttribute('aria-live', 'polite');
+    tools.appendChild(box);
+
+    function clearBox() {
+      while (box.firstChild) box.removeChild(box.firstChild);
+    }
+    function mkLink(cls, href, text, extra) {
+      var a = document.createElement('a');
+      a.className = cls;
+      a.href = href;
+      a.textContent = text;
+      if (extra) {
+        for (var k in extra) {
+          if (Object.prototype.hasOwnProperty.call(extra, k)) a.setAttribute(k, extra[k]);
+        }
+      }
+      return a;
+    }
+    function mkAvatar(user) {
+      var wrap = document.createElement('span');
+      wrap.className = 'site-auth-av';
+      var src = user && typeof user.avatar === 'string' ? user.avatar : '';
+      if (src && /^(https:\/\/|data:image\/)/i.test(src)) {
+        var img = document.createElement('img');
+        img.src = src;
+        img.alt = '';
+        img.referrerPolicy = 'no-referrer';
+        wrap.appendChild(img);
+      } else {
+        var nm = String((user && (user.displayName || user.username)) || '?').trim();
+        wrap.textContent = nm.slice(0, 1).toUpperCase();
+      }
+      return wrap;
+    }
+    function renderGuest() {
+      clearBox();
+      box.appendChild(mkLink('site-auth-btn site-auth-btn-primary', '/PM/#login', '登录'));
+      box.appendChild(mkLink('site-auth-btn', '/PM/#register', '注册'));
+    }
+    function renderUser(user) {
+      clearBox();
+      var role = String((user && user.role) || '');
+      var isAdmin = role === 'admin' || role === 'super_admin' || role === 'security_admin';
+      var name = String((user && (user.displayName || user.username)) || '用户');
+      var chip = mkLink('site-auth-user', '/PM/#dev', '', { title: '账号与开发者中心' });
+      chip.appendChild(mkAvatar(user));
+      var nm = document.createElement('span');
+      nm.className = 'site-auth-name';
+      nm.textContent = name;
+      chip.appendChild(nm);
+      if (isAdmin) {
+        var badge = document.createElement('span');
+        badge.className = 'site-auth-role';
+        badge.textContent = '管理员';
+        chip.appendChild(badge);
+      }
+      box.appendChild(chip);
+      if (isAdmin) {
+        box.appendChild(mkLink('site-auth-btn site-auth-admin', 'https://vmacp.pages.dev/', '管理后台', { target: '_blank', rel: 'noopener' }));
+      }
+      var out = document.createElement('button');
+      out.type = 'button';
+      out.className = 'site-auth-btn';
+      out.textContent = '退出';
+      out.addEventListener('click', function () {
+        out.disabled = true;
+        fetch('/PM/api/auth/logout', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'X-PM-Client': 'web', Accept: 'application/json' },
+        })
+          .catch(function () {})
+          .then(function () {
+            renderGuest();
+          });
+      });
+      box.appendChild(out);
+    }
+    fetch('/PM/api/auth/me', {
+      credentials: 'include',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    })
+      .then(function (res) {
+        return res
+          .json()
+          .catch(function () {
+            return null;
+          })
+          .then(function (data) {
+            return { ok: res.ok, data: data };
+          });
+      })
+      .then(function (r) {
+        if (r.ok && r.data && r.data.ok && r.data.user) renderUser(r.data.user);
+        else renderGuest();
+      })
+      .catch(function () {
+        renderGuest();
+      });
+  })();
 })();

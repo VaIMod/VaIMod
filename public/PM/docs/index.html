@@ -9,7 +9,7 @@
 <meta name="color-scheme" content="dark light">
 <link rel="icon" type="image/svg+xml" href="/assets/logo.svg">
 <script src="/assets/theme-init.js"></script>
-<link rel="stylesheet" href="../assets/pm.css?v=55">
+<link rel="stylesheet" href="../assets/pm.css?v=56">
 <style>
   .doc-wrap{width:100%;max-width:900px;min-width:0;margin:0 auto;padding:28px 20px 60px}
   .doc-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:22px}
@@ -77,10 +77,13 @@
     <a href="#type">插件类型</a>
     <a href="#fields">字段表</a>
     <a href="#ctx">ctx API</a>
+    <a href="#pages">自定义页面 / 引擎 API</a>
     <a href="#market">市场元信息</a>
     <a href="#security">安全扫描</a>
     <a href="#submit">投稿发布</a>
-    <a href="#review">审核 / 屏蔽 / 评价</a>
+    <a href="#review">自管 / 审核 / 后台</a>
+    <a href="#media">媒体库与多库</a>
+    <a href="#announce">公告</a>
     <a href="#faq">常见问题</a>
   </nav>
 
@@ -162,6 +165,7 @@
         <tr><td><code>settingsCss</code> / <code>settings</code></td><td>否</td><td>设置页样式与功能项（自动限定到该插件设置卡片）</td></tr>
         <tr><td><code>async</code></td><td>否</td><td>异步加载定义：<code>code</code> / <code>waitVm</code> / <code>aspect</code> / <code>load</code> / <code>lazy</code></td></tr>
         <tr><td><code>market</code></td><td>否</td><td>市场元信息（分类、标签、图标、主页、许可证、最低版本、更新日志、截图）</td></tr>
+        <tr><td><code>pages</code></td><td>否</td><td>扩展的自定义子页面数组（最多 8 个，每个拥有独立 html/css/code/refresh，成为独立标签页），详见第 5 节</td></tr>
         <tr><td><code>extra</code></td><td>否</td><td>任意可序列化 JSON，原样透传到 <code>ctx.extra</code></td></tr>
       </tbody>
     </table></div>
@@ -185,14 +189,68 @@
         <tr><td><code>ctx.settings</code> / <code>ctx.onSettings(fn)</code></td><td>读取与订阅插件设置项</td></tr>
         <tr><td><code>ctx.toast(msg)</code></td><td>在面板内显示轻提示</td></tr>
         <tr><td><code>ctx.patch.hooks.add(pipe, fn)</code></td><td>仅补丁：向内建管道注册钩子</td></tr>
+        <tr><td><code>ctx.api</code> / <code>ctx.openPage(pageId)</code></td><td>引擎运行时 API（切换标签页、打开插件/子页面、列出插件与标签页、读取变量快照），详见第 5 节</td></tr>
         <tr><td><code>ctx.extra</code></td><td>清单中 <code>extra</code> 字段的原样数据</td></tr>
       </tbody>
     </table></div>
     <div class="doc-note">订阅类 API 请在 <code>code(ctx)</code> 返回的清理函数里取消订阅，避免刷新或切页后重复触发。常驻扩展（<code>lazy: false</code>）不注入 DOM，<code>ctx.root</code> 是游离节点，不要依赖元素可见或可测量。</div>
   </section>
 
+  <section id="pages" class="doc-sec">
+    <h2>5. 自定义页面（pages）与引擎 API</h2>
+    <p>一个扩展插件除了主标签页，还可以在清单里声明 <code>pages</code>：每个页面都会成为面板里的独立标签页（标识 <code>plug:&lt;插件 id&gt;:&lt;页面 id&gt;</code>），拥有自己的 <code>html</code> / <code>css</code> / <code>code</code> / <code>refresh</code>，与主页面共享插件设置（<code>ctx.settings</code>）与私有存储（<code>ctx.store</code>）。这相当于让「独立用户脚本」式的小工具直接运行在 VaIMod 引擎里，共享变量、主题与安全能力。</p>
+    <pre><code>VaIMod.plugin({
+  type: 'ext', id: 'my-suite', name: '我的套件', version: '1.0.0',
+  html: '&lt;div class="home"&gt;主页&lt;/div&gt;',
+  code(ctx) { /* 主标签页 */ },
+  pages: [
+    {
+      id: 'tools', name: '工具页',
+      html: '&lt;button class="go"&gt;打开设置&lt;/button&gt;',
+      css: '.go { padding: 6px 12px; }',
+      code(ctx) {
+        ctx.root.querySelector('.go').onclick = () =&gt; {
+          ctx.toast('来自子页面');
+          ctx.openPage('about');            // 打开本插件另一个页面
+        };
+      },
+      refresh(ctx) { ctx.toast('子页面已刷新'); },
+    },
+    {
+      id: 'about', name: '关于',
+      html: '&lt;p&gt;关于本插件&lt;/p&gt;',
+      code(ctx) { /* ... */ },
+    },
+  ],
+});</code></pre>
+    <div class="doc-tablewrap"><table class="doc-table">
+      <thead><tr><th>页面字段</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td><code>id</code></td><td>页面标识，小写字母/数字/<code>_</code>/<code>-</code>，1–24 位，同一插件内唯一</td></tr>
+        <tr><td><code>name</code></td><td>标签页名称（缺省用 id），最多 24 字符</td></tr>
+        <tr><td><code>html</code> / <code>css</code></td><td>页面结构与样式（与主页面一样做安全清洗与作用域限定）</td></tr>
+        <tr><td><code>code(ctx)</code></td><td>打开该页面时执行，<code>ctx.root</code> 指向该页面容器；可返回清理函数</td></tr>
+        <tr><td><code>refresh(ctx)</code></td><td>用户点面板「刷新」且停在该页面时执行</td></tr>
+      </tbody>
+    </table></div>
+    <p><code>pages</code> 仅对 <code>ext</code> 扩展生效，每个插件最多 8 个自定义页面；补丁（<code>patch</code>）仍然无界面。</p>
+    <h3>引擎运行时 API（ctx.api / window.VaIMod.api）</h3>
+    <div class="doc-tablewrap"><table class="doc-table">
+      <thead><tr><th>方法</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td><code>api.openTab(tabId)</code></td><td>切换面板标签页：<code>'vars'</code> / <code>'ccw'</code> / <code>'market'</code> / <code>'feishu'</code> / <code>'plug:&lt;插件id&gt;'</code> / <code>'plug:&lt;插件id&gt;:&lt;页面id&gt;'</code>，成功返回 true</td></tr>
+        <tr><td><code>api.openPlugin(id, pageId?)</code></td><td>打开指定插件（可指定子页面）；插件未启用或页面不存在返回 false</td></tr>
+        <tr><td><code>api.listPlugins()</code> / <code>api.listTabs()</code></td><td>已安装插件（含 pages）与当前可见标签页（含激活状态）</td></tr>
+        <tr><td><code>api.getVariables()</code></td><td>变量只读快照，字段与 <code>ctx.variables()</code> 一致</td></tr>
+        <tr><td><code>api.toast(text, kind?)</code></td><td>面板轻提示</td></tr>
+        <tr><td><code>ctx.openPage(pageId)</code></td><td>打开当前插件的某个子页面（等价于 <code>openPlugin(id, pageId)</code>）</td></tr>
+      </tbody>
+    </table></div>
+    <div class="doc-note">外部用户脚本（例如 Tampermonkey）也可以直接调用 <code>window.VaIMod.api</code>，在 VaIMod 已加载的页面里切换插件页面、读取变量快照。所有调用仍然受插件启用状态与标签页可见性约束；补丁是无界面常驻插件，<code>openTab</code> 恒为 false。</div>
+  </section>
+
   <section id="market" class="doc-sec">
-    <h2>5. 市场元信息 market</h2>
+    <h2>6. 市场元信息 market</h2>
     <pre><code>market: {
   category: '工具',            // 工具 / 变量 / 视觉 / 数据 / 网络 / 安全 / 其他
   tags: ['变量', '批量'],       // 检索关键词
@@ -207,7 +265,7 @@
   </section>
 
   <section id="security" class="doc-sec">
-    <h2>6. 安全扫描规则</h2>
+    <h2>7. 安全扫描规则</h2>
     <p>每次投稿和上线复审都会执行静态安全扫描，并对 <code>\x</code>、<code>\u</code> 转义序列解码后再复核一遍，防止通过转义绕过。命中以下<b>高危规则</b>会被直接拦截：</p>
     <ul>
       <li><code>eval</code>、<code>new Function</code>、<code>Function()</code>、<code>constructor.constructor</code>、<code>['constructor']</code></li>
@@ -223,19 +281,20 @@
   </section>
 
   <section id="submit" class="doc-sec">
-    <h2>7. 投稿与发布流程</h2>
+    <h2>8. 投稿与发布流程</h2>
     <div class="doc-steps">
       <div class="doc-step"><h3>登录开发者中心</h3><p>在 <a class="pm-link" href="/PM/">插件集市</a> 注册 / 登录后进入页面下方「开发者中心」。</p></div>
       <div class="doc-step"><h3>填写投稿表单</h3><p>填写名称、版本号（a.b.c）、slug（可选）、分类、标签、许可协议、主页 / 仓库 / 演示链接、最低版本、简介、详细介绍与更新日志；上传 Logo（256×256，≤64KB）、封面（1200×400，≤192KB），并上传最多 3 张截图（自动压缩并存入媒体库）。</p></div>
       <div class="doc-step"><h3>粘贴或载入源码</h3><p>可直接粘贴源码或选择本地 <code>.js</code> 文件载入。表单会自动保存本地草稿，刷新页面不丢失。</p></div>
       <div class="doc-step"><h3>提交审核</h3><p>提交后进入管理员审核队列；通过后立即上线并生成可复制的安装 URL：<code>/PM/api/plugins/&lt;slug&gt;/plugin.js</code>。</p></div>
-      <div class="doc-step"><h3>发布新版本</h3><p>在「我的插件」点击「编辑内容」，把版本号提升到新值后提交；审核通过前线上版本继续运行，审核通过后自动切换。</p></div>
+      <div class="doc-step"><h3>发布新版本</h3><p>在「我的插件」点击「提交新版本」，把版本号提升到新值后提交；审核通过前线上版本继续运行，审核通过后自动切换。</p></div>
+      <div class="doc-step"><h3>自行下架 / 重新投稿 / 彻底删除</h3><p>已上线插件可随时「下架」（集市列表、详情、下载立即隐藏，但保留版本与媒体）；下架或驳回后可「重新投稿」重新进入审核队列；已下架 / 未上线 / 已驳回的插件可「彻底删除」，会永久释放其版本文件、独占媒体、评价与缓存占用的空间。</p></div>
     </div>
-    <div class="doc-note">已上线插件的 <code>slug</code> 与插件 <code>id</code> 不能修改；插件被管理员下架时不能提交新版本，被屏蔽时需先由管理员恢复。</div>
+    <div class="doc-note">已上线插件的 <code>slug</code> 与插件 <code>id</code> 不能修改；已上线插件需先自行下架才能彻底删除。管理员下架（status=offline）或屏蔽（shielded）的插件不能自行重新投稿或删除，需联系管理员处理。</div>
   </section>
 
   <section id="review" class="doc-sec">
-    <h2>8. 审核、屏蔽与评价体系</h2>
+    <h2>9. 开发者自管、审核与管理后台</h2>
     <ul>
       <li><b>审核</b>：管理员在审核台「插件审核」查看源码、扫描报告、截图与历史版本，可执行通过并上线、驳回（必填原因）、下架、重新上架。</li>
       <li><b>屏蔽审核 / 回收站</b>：管理员可将违规插件「屏蔽审核」（必填原因），插件立即从集市与下载接口隐藏并进入回收站；可在「屏蔽回收站」筛选查看并一键恢复，操作均写入审计日志。</li>
@@ -245,8 +304,67 @@
     </ul>
   </section>
 
+  <section id="review" class="doc-sec">
+    <h2>9. 开发者自管、审核与管理后台</h2>
+    <h3>开发者自管（集市「我的插件」）</h3>
+    <ul>
+      <li><b>下架</b>：已上线插件可一键下架（<code>unlisted=1</code>，不改 <code>status</code>），公开列表、详情页、下载与计数接口全部隐藏并清理缓存；下架不扣空间。</li>
+      <li><b>重新投稿</b>：已驳回或已自行下架的插件可重新提交审核，重新执行安全扫描并清空旧审核备注，进入待审核队列；管理员下架 / 屏蔽的插件不可绕过。</li>
+      <li><b>彻底删除</b>：删除投稿记录、全部历史版本、评价，并释放该插件独占的媒体资源（<code>DB_MEDIA</code> 元数据 + <code>KV_MEDIA</code> 二进制）与线上代码缓存；接口返回释放的字节数、媒体张数与版本数。</li>
+    </ul>
+    <h3>管理员审核与批量管理</h3>
+    <ul>
+      <li><b>审核</b>：查看源码、扫描报告、截图与历史版本，可执行通过并上线、驳回（必填原因）、下架、重新上架。</li>
+      <li><b>批量操作</b>：插件审核页支持勾选多个插件（或全选当前列表）批量通过 / 驳回 / 下架 / 上架 / 屏蔽 / 恢复 / 彻底删除（彻底删除仅超级管理员）；驳回与屏蔽需填写共用原因，逐项返回成功或失败原因。</li>
+      <li><b>屏蔽回收站</b>：屏蔽需填写原因，插件立即从集市与下载接口隐藏并进入回收站；「屏蔽回收站」筛选中可一键恢复。</li>
+      <li><b>插件信息管理</b>：可直接编辑插件名称、简介、分类、标签、链接与介绍；彻底删除插件会释放空间。</li>
+      <li><b>评价系统</b>：登录用户可打 1–5 星并撰写评价（每人每插件一条，可修改 / 删除）；作者与管理员可回复；管理员可按评分 / 关键词筛选删除评价，评分自动重算。</li>
+      <li><b>公开主页</b>：点击插件卡片作者名可查看公开主页（角色、勋章、已上线插件）。</li>
+    </ul>
+    <h3>独立管理后台 vmacp.pages.dev</h3>
+    <div class="doc-note">管理后台已独立部署到 <a class="pm-link" href="https://vmacp.pages.dev/" target="_blank" rel="noopener">https://vmacp.pages.dev/</a>（主站 <code>/PM/AC/</code> 仍保留作同源入口）。独立后台使用与主站相同的界面与接口，但采用 <b>Bearer 令牌</b> 认证：管理员登录后令牌保存在本地，通过 CORS 白名单（<code>https://vmacp.pages.dev</code>，可用 <code>ADMIN_ORIGINS</code> 追加）访问主站 API，不依赖跨站 Cookie。</div>
+    <ul>
+      <li>登录页面内置账号密码 + Turnstile 人机验证；令牌失效（401）会自动清除并回到登录表单。</li>
+      <li>所有写操作仍经过来源校验、角色权限、限流与审计日志（<code>DB_AUDIT</code> 独立审计库）。</li>
+    </ul>
+  </section>
+
+  <section id="media" class="doc-sec">
+    <h2>10. 媒体库与多库存储</h2>
+    <p>v56 起插件集市的数据按用途拆分到多个 D1 数据库与 Workers KV 命名空间，避免单库膨胀互相拖慢，也让媒体二进制不再占用 D1 空间：</p>
+    <div class="doc-tablewrap"><table class="doc-table">
+      <thead><tr><th>存储</th><th>绑定</th><th>用途</th></tr></thead>
+      <tbody>
+        <tr><td>D1 主库</td><td><code>DB</code>（vaimod-pm）</td><td>账号、会话、勋章、公告</td></tr>
+        <tr><td>D1 内容库</td><td><code>DB_CONTENT</code>（vaimod-content）</td><td>插件投稿、版本文件、评价（旧媒体数据兼容读取）</td></tr>
+        <tr><td>D1 社交库</td><td><code>DB_SOCIAL</code>（vaimod-social）</td><td>社交关系与用户勋章授予</td></tr>
+        <tr><td>D1 媒体库</td><td><code>DB_MEDIA</code>（vaimod-media）</td><td>媒体元数据（归属、类型、尺寸、大小、SHA-256）</td></tr>
+        <tr><td>D1 审计库</td><td><code>DB_AUDIT</code>（vaimod-audit）</td><td>后台敏感操作审计日志（独立增长 / 清理）</td></tr>
+        <tr><td>KV 会话</td><td><code>KV</code></td><td>会话缓存、限流、登录失败计数</td></tr>
+        <tr><td>KV 媒体</td><td><code>KV_MEDIA</code></td><td>图片二进制（key <code>m:&lt;媒体id&gt;</code>），读取带 ETag / 304 与安全响应头</td></tr>
+        <tr><td>KV 缓存</td><td><code>KV_CACHE</code></td><td>已上线插件代码缓存（<code>live:&lt;slug&gt;</code>）与列表缓存</td></tr>
+      </tbody>
+    </table></div>
+    <h3>媒体库用量与限制</h3>
+    <ul>
+      <li>每个账号：最多 <b>120 张</b>图片、总计 <b>25 MB</b>；单张压缩后不超过 <b>1 MB</b>。超限会在上传时直接提示并拒绝。</li>
+      <li>开发者中心「我的插件 → 从媒体库选择」会显示用量条（已用张数 / 字节与上限），支持删除图片并立即释放空间。</li>
+      <li>删除媒体会同时删除 <code>KV_MEDIA</code> 中的二进制、<code>DB_MEDIA</code> 元数据，并从引用它的插件截图中移除；旧版存在内容库 <code>content.media</code> 的图片仍可兼容读取与删除。</li>
+    </ul>
+  </section>
+
+  <section id="announce" class="doc-sec">
+    <h2>11. 公告页</h2>
+    <p>插件集市公告现在有两个展示位：</p>
+    <ul>
+      <li><b>集市顶部横幅</b>：只显示最新一条生效公告，右侧「全部公告」链接到独立公告页，关闭后本机不再提示该条。</li>
+      <li><b>独立公告页</b>：<a class="pm-link" href="/PM/announcements/">/PM/announcements/</a>，分页列出全部生效中的公告（支持类型标签、发布时间与有效期），公开接口为 <code>GET /PM/api/announcements?page=1&amp;limit=10</code>。</li>
+    </ul>
+    <p>公告由管理员在管理后台「公告管理」发布，可设置类型（通知 / 好消息 / 重要提醒）、启用状态与过期时间；过期或停用的公告不会出现在公告页与横幅中。</p>
+  </section>
+
   <section id="faq" class="doc-sec">
-    <h2>9. 常见问题</h2>
+    <h2>12. 常见问题</h2>
     <h3>提交时提示「插件 id 已被占用」？</h3>
     <p><code>id</code> 在全局范围内唯一（包含所有已上线 / 待审核插件），请更换一个新的 <code>id</code>。</p>
     <h3>上传提示「压缩后超过限制」？</h3>
@@ -254,7 +372,11 @@
     <h3>审核通过后集市搜不到？</h3>
     <p>确认插件状态为「已上线」且未被屏蔽；集市列表有约 20–30 秒缓存，稍等刷新即可。</p>
     <h3>如何更新已上线的插件？</h3>
-    <p>在「我的插件」中编辑并提升版本号提交，审核通过后自动替换线上版本，历史版本保留在版本记录中。</p>
+    <p>在「我的插件」中点击「提交新版本」并提升版本号提交，审核通过后自动替换线上版本，历史版本保留在版本记录中。</p>
+    <h3>如何下架、重新投稿或删除自己的插件？</h3>
+    <p>在「我的插件」中：已上线插件点「下架」后立即从集市隐藏；已下架或已驳回插件点「重新投稿」重新进入审核；未上线或已下架插件点「彻底删除」可释放该插件占用的版本、媒体与缓存空间。管理员下架 / 屏蔽的插件需联系管理员处理。</p>
+    <h3>上传图片提示「媒体库已满 / 空间不足」？</h3>
+    <p>每个账号媒体库上限 120 张、25 MB，单张压缩后不超过 1 MB。打开「从媒体库选择」查看用量条，删除不用的图片后即可继续上传；删除会立即释放空间。</p>
     <div class="doc-btnrow">
       <a class="pm-btn pm-btn-primary" href="/PM/tutorial/">下一步：从零制作教程 →</a>
       <a class="pm-btn pm-btn-ghost" href="/PM/#dev">打开开发者中心</a>
@@ -272,8 +394,6 @@
     </span>
   </div>
 </footer>
-<script type="module">
-  document.getElementById('yr').textContent = String(new Date().getFullYear());
-</script>
+<script src="../assets/static.js?v=56" defer></script>
 </body>
 </html>

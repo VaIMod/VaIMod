@@ -46,6 +46,8 @@ const state = {
   deviceBusy: false,
   media: [],
   mediaLoaded: false,
+  mediaUsage: null,
+  mediaLimits: null,
   shots: [],
   shotMax: 3,
   detailSlug: '',
@@ -151,7 +153,12 @@ function renderAnnouncement() {
     }
     box.hidden = true;
   });
-  box.append(el('span', { class: 'pm-ann-dot', 'aria-hidden': 'true' }), text, close);
+  box.append(
+    el('span', { class: 'pm-ann-dot', 'aria-hidden': 'true' }),
+    text,
+    el('a', { class: 'pm-ann-more', href: '/PM/announcements/' }, '全部公告'),
+    close,
+  );
 }
 
 // ---------------- 登录 / 注册 ----------------
@@ -1525,24 +1532,33 @@ function renderMyPlugins() {
   for (const p of state.myPlugins) {
     const card = el('div', { class: 'pm-mini-card' });
     const head = el('div', { class: 'pm-mini-head' });
+    const badgeState = p.shielded ? 'shielded' : p.unlisted ? 'offline' : p.status;
+    const badgeText = p.shielded ? '已屏蔽' : p.unlisted ? '已自行下架' : statusLabel(p.status);
     head.append(
       el('strong', { text: p.name }),
-      el('span', { class: `pm-badge pm-badge-${p.shielded ? 'shielded' : p.status}`, text: p.shielded ? '已屏蔽' : statusLabel(p.status) }),
+      el('span', { class: `pm-badge pm-badge-${badgeState}`, text: badgeText }),
     );
     card.appendChild(head);
     card.appendChild(
-      el('div', { class: 'pm-card-meta', text: `v${p.version}${p.liveVersion ? ` · 线上 v${p.liveVersion}` : ''} · ${p.downloads} 次下载 · ${fmtSize(p.codeSize)}` }),
+      el('div', {
+        class: 'pm-card-meta',
+        text: `v${p.version}${p.liveVersion ? ` · 线上 v${p.liveVersion}` : ''} · ${p.downloads} 次下载 · ${fmtSize(p.codeSize)}`,
+      }),
     );
     if (p.shielded && p.shieldReason) {
       card.appendChild(el('p', { class: 'pm-reject', text: `屏蔽原因：${p.shieldReason}（可在集市申请管理员复核）` }));
     } else if (p.rejectReason && p.status !== 'published') {
       card.appendChild(el('p', { class: 'pm-reject', text: `审核备注：${p.rejectReason}` }));
     }
+    if (p.unlisted && p.status === 'published') {
+      card.appendChild(el('p', { class: 'pm-hint', text: '已自行下架：集市列表、详情页与下载接口均已隐藏，可随时「重新投稿」再次进入审核，或彻底删除释放空间。' }));
+    }
     if (p.scan && p.scan.warnings && p.scan.warnings.length) {
       card.appendChild(el('p', { class: 'pm-hint', text: `安全扫描提示：${p.scan.warnings.join('；')}` }));
     }
     const btns = el('div', { class: 'pm-mini-btns' });
-    if (p.liveVersion && !p.shielded) {
+    const canCopy = p.liveVersion && !p.shielded && !p.unlisted && p.status !== 'offline';
+    if (canCopy) {
       btns.appendChild(
         el('button', {
           type: 'button',
@@ -1552,27 +1568,69 @@ function renderMyPlugins() {
       );
     }
     if (p.shielded || p.status === 'offline') {
-      btns.appendChild(el('span', { class: 'pm-hint', text: p.shielded ? '管理员已屏蔽，暂不可编辑' : '已下架，暂不可提交新版本' }));
+      btns.appendChild(el('span', { class: 'pm-hint', text: p.shielded ? '管理员已屏蔽，暂不可编辑' : '管理员已下架，暂不可提交新版本' }));
     } else {
-      btns.appendChild(
-        el('button', { type: 'button', class: 'pm-btn pm-btn-sm', onclick: () => editPlugin(p) }, p.status === 'rejected' ? '修改重提' : '编辑内容'),
-      );
-    }
-    if (!p.liveVersion && !p.shielded) {
-      btns.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-sm pm-btn-danger', onclick: () => deletePlugin(p) }, '删除'));
+      const needsResubmit = p.status === 'rejected' || (p.status === 'published' && p.unlisted);
+      if (!needsResubmit) {
+        btns.appendChild(
+          el('button', { type: 'button', class: 'pm-btn pm-btn-sm', onclick: () => editPlugin(p) }, p.status === 'pending' ? '编辑内容' : '提交新版本'),
+        );
+      }
+      if (p.status === 'pending') {
+        btns.appendChild(el('span', { class: 'pm-hint', text: '审核中，可先编辑内容' }));
+      } else if (needsResubmit) {
+        btns.appendChild(
+          el('button', { type: 'button', class: 'pm-btn pm-btn-sm pm-btn-primary', onclick: () => resubmitPlugin(p) }, '重新投稿'),
+        );
+        btns.appendChild(
+          el('button', { type: 'button', class: 'pm-btn pm-btn-sm', onclick: () => editPlugin(p) }, '修改后投稿'),
+        );
+      }
+      if (p.status === 'published' && !p.unlisted && p.liveVersion) {
+        btns.appendChild(
+          el('button', { type: 'button', class: 'pm-btn pm-btn-sm pm-btn-danger', onclick: () => unpublishPlugin(p) }, '下架'),
+        );
+      }
+      if (!p.liveVersion || p.unlisted) {
+        btns.appendChild(
+          el('button', { type: 'button', class: 'pm-btn pm-btn-sm pm-btn-danger', onclick: () => deletePlugin(p) }, '彻底删除'),
+        );
+      }
     }
     card.appendChild(btns);
     els.myPlugins.appendChild(card);
   }
 }
 
-async function deletePlugin(p) {
-  if (!confirm(`确定删除插件「${p.name}」的待审核投稿？`)) return;
+async function unpublishPlugin(p) {
+  if (!confirm(`确定下架插件「${p.name}」？\n下架后集市列表、详情页与下载接口将立即隐藏该插件，但保留版本与媒体资源，可随时重新投稿。`)) return;
   try {
-    await api('/dev/plugins/' + encodeURIComponent(p.id), { method: 'DELETE' });
-    toast('已删除');
-    if (state.editId === p.id) resetPluginForm();
+    await api('/dev/plugins/' + encodeURIComponent(p.id) + '/unpublish', { method: 'POST', body: {} });
+    toast('插件已下架（可随时重新投稿）');
     await loadMyPlugins();
+  } catch (err) {
+    toast(err.message || '下架失败', 'err');
+  }
+}
+
+async function resubmitPlugin(p) {
+  if (!confirm(`确定重新投稿插件「${p.name}」？\n将重新进行安全扫描并进入管理员审核队列。`)) return;
+  try {
+    await api('/dev/plugins/' + encodeURIComponent(p.id) + '/resubmit', { method: 'POST', body: {} });
+    toast('已重新提交审核');
+    await loadMyPlugins();
+  } catch (err) {
+    toast(err.message || '重新投稿失败', 'err');
+  }
+}
+
+async function deletePlugin(p) {
+  if (!confirm(`确定彻底删除插件「${p.name}」？\n投稿记录、全部版本、评价、该插件独占的媒体资源与缓存都会永久删除并释放空间，无法恢复。`)) return;
+  try {
+    const res = await api('/dev/plugins/' + encodeURIComponent(p.id), { method: 'DELETE' });
+    toast(`已删除并释放 ${fmtSize(res.freedBytes || 0)}（媒体 ${res.mediaDeleted || 0} 张）`);
+    if (state.editId === p.id) resetPluginForm();
+    await Promise.all([loadMyPlugins(), loadMedia()]);
   } catch (err) {
     toast(err.message || '删除失败', 'err');
   }
@@ -1593,12 +1651,36 @@ async function loadMedia() {
   try {
     const data = await api('/dev/media');
     state.media = data.items || [];
+    state.mediaUsage = data.usage || null;
+    state.mediaLimits = data.limits || null;
     state.mediaLoaded = true;
   } catch {
     state.media = [];
   }
+  renderMediaUsage();
   renderMediaLib();
   renderShots();
+}
+
+function renderMediaUsage() {
+  const box = $('mediaUsage');
+  if (!box) return;
+  clear(box);
+  const u = state.mediaUsage;
+  const lim = state.mediaLimits;
+  if (!u || !lim) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const pct = lim.maxBytes ? Math.min(100, Math.round((Number(u.bytes || 0) / lim.maxBytes) * 100)) : 0;
+  box.append(
+    el('div', {
+      class: 'pm-hint',
+      text: `媒体库用量：${u.count}/${lim.maxCount} 张 · ${fmtSize(u.bytes)} / ${fmtSize(lim.maxBytes)}（单文件上限 ${fmtSize(lim.maxFileBytes)}）`,
+    }),
+    el('div', { class: 'pm-media-usage-bar' }, el('i', { style: `width:${pct}%` })),
+  );
 }
 
 function toggleShot(id) {
@@ -1650,10 +1732,17 @@ function renderMediaLib() {
         e.stopPropagation();
         if (!confirm(`确定从媒体库删除「${m.name || m.id}」？已引用该截图的插件会同时移除该图。`)) return;
         try {
-          await api('/dev/media/' + encodeURIComponent(m.id), { method: 'DELETE' });
+          const res = await api('/dev/media/' + encodeURIComponent(m.id), { method: 'DELETE' });
           state.media = state.media.filter((x) => x.id !== m.id);
           state.shots = state.shots.filter((x) => x !== m.id);
-          toast('图片已删除');
+          if (state.mediaUsage) {
+            state.mediaUsage = {
+              count: Math.max(0, Number(state.mediaUsage.count || 0) - 1),
+              bytes: Math.max(0, Number(state.mediaUsage.bytes || 0) - Number(m.size || res.freedBytes || 0)),
+            };
+          }
+          toast(`图片已删除并释放 ${fmtSize(res.freedBytes || m.size || 0)}`);
+          renderMediaUsage();
           renderMediaLib();
           renderShots();
         } catch (err) {
@@ -1897,6 +1986,7 @@ if (els.shotFile) {
         if (res.media) {
           state.media = [res.media, ...state.media.filter((m) => m.id !== res.media.id)];
           state.mediaLoaded = true;
+          if (res.usage) state.mediaUsage = res.usage;
           state.shots.push(res.media.id);
           added += 1;
         }
@@ -1906,6 +1996,7 @@ if (els.shotFile) {
     }
     if (added) {
       toast(`已上传并加入 ${added} 张截图`);
+      renderMediaUsage();
       renderShots();
       renderMediaLib();
       saveDraftDebounced();

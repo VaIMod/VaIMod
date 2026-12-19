@@ -33,8 +33,30 @@ export function getBearerToken(request) {
   return m ? m[1] : '';
 }
 
-export function corsHeadersFor(request) {
+/** 独立管理后台来源白名单（vmacp.pages.dev；可用 ADMIN_ORIGINS 环境变量追加，逗号分隔） */
+export function isAdminOrigin(origin, env) {
+  if (!origin) return false;
+  const allowed = new Set(['https://vmacp.pages.dev']);
+  const extra = env && typeof env.ADMIN_ORIGINS === 'string' ? env.ADMIN_ORIGINS : '';
+  for (const item of extra.split(',')) {
+    const clean = item.trim().replace(/\/+$/, '');
+    if (clean) allowed.add(clean);
+  }
+  return allowed.has(origin);
+}
+
+export function corsHeadersFor(request, env) {
   const origin = request.headers.get('Origin') || '';
+  if (isAdminOrigin(origin, env)) {
+    // 管理后台走 Bearer 令牌（不携带 Cookie），因此不开启 Allow-Credentials
+    return {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Methods': 'GET, POST, PATCH, PUT, DELETE, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-PM-Client, If-None-Match',
+      'Access-Control-Max-Age': '600',
+      Vary: 'Origin',
+    };
+  }
   if (!isUserScriptOrigin(origin)) return null;
   return {
     'Access-Control-Allow-Origin': origin,
@@ -126,7 +148,7 @@ export async function readJson(request, maxBytes = 400_000) {
 }
 
 /** 网页修改类请求的来源校验（强制同源 Origin + 客户端标记，配合 SameSite Cookie 防 CSRF） */
-export function assertSameSite(request, url) {
+export function assertSameSite(request, url, env) {
   if ((request.headers.get('X-PM-Client') || '') !== 'web') {
     throw new ApiError(403, '缺少客户端标记', 'CSRF_GUARD');
   }
@@ -137,6 +159,16 @@ export function assertSameSite(request, url) {
     o = new URL(origin);
   } catch {
     throw new ApiError(403, '来源非法', 'BAD_ORIGIN');
+  }
+  // 独立管理后台（跨站来源）：必须携带 Bearer 令牌（登录接口本身除外），
+  // 且 CORS 预检只放行白名单来源；不依赖 Cookie，天然免疫跨站表单提交。
+  if (isAdminOrigin(origin, env)) {
+    const path = url.pathname.replace(/\/+$/, '');
+    const isLogin = /^\/PM\/api\/auth\/(login|register)$/i.test(path);
+    if (!isLogin && !getBearerToken(request)) {
+      throw new ApiError(403, '管理后台请求缺少访问令牌', 'TOKEN_REQUIRED');
+    }
+    return;
   }
   if (o.protocol !== url.protocol || o.host !== url.host) {
     throw new ApiError(403, '跨站请求被拒绝', 'BAD_ORIGIN');

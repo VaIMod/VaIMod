@@ -229,3 +229,37 @@
   .ac-reviews .ac-th{display:none}
   .ac-edit-grid{grid-template-columns:minmax(0,1fr)}
 }
+
+/* ===== v56：批量操作 / 媒体用量 / 登录门禁 / 间距修复 ===== */
+.ac-pick{width:15px;height:15px;accent-color:var(--blue);flex-shrink:0;cursor:pointer;margin:0}
+.pm-mini-card.ac-picked{border-color:var(--blue-border-strong);background:var(--blue-wash)}
+.ac-batchbar{display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap;padding:10px 12px;margin-bottom:10px;border:1px solid var(--hair);border-radius:12px;background:var(--surface-1);position:sticky;top:64px;z-index:20;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.ac-batch-all{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--dim);cursor:pointer;white-space:nowrap}
+.ac-batch-all input{width:15px;height:15px;accent-color:var(--blue);margin:0}
+.ac-batch-count{font-size:12px;color:var(--dim);white-space:nowrap}
+.ac-batch-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}
+.ac-batch-actions .pm-btn{flex:0 0 auto}
+.ac-usage{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-bottom:12px}
+.ac-usage-item{display:flex;flex-direction:column;gap:7px;padding:11px 13px;border:1px solid var(--hair);border-radius:12px;background:var(--surface-1);min-width:0}
+.ac-usage-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12px;font-weight:600}
+.ac-usage-head .ac-hint{font-weight:500;font-size:11px;overflow-wrap:anywhere}
+.ac-usage-bar{height:6px;border-radius:999px;background:var(--surface-3);overflow:hidden}
+.ac-usage-bar i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,var(--blue),var(--blue-hi));min-width:2px}
+.ac-login-form{max-width:380px;margin:0 auto;gap:13px}
+.ac-login-form h2{font-size:19px;font-weight:800;text-align:center}
+.ac-login-form>.pm-hint{text-align:center;line-height:1.65}
+.ac-tsbox{display:flex;justify-content:center;min-height:0}
+.ac-tsbox:empty{display:none}
+.ac-tsbox>div{max-width:100%}
+.pm-inline-form select{min-height:38px;padding:0 10px;border-radius:9px;border:1px solid var(--hair-strong);background:var(--surface-2);color:var(--ink);font-size:13px}
+.ac-ann-btns{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+@media(max-width:640px){
+  .ac-batchbar{position:static;gap:8px}
+  .ac-batch-actions{margin-left:0;width:100%}
+  .ac-batch-actions .pm-btn{flex:1 1 auto}
+  .ac-login-form{max-width:none}
+  .ac-ud-row .pm-btn{flex:1 1 auto}
+}
+
+/* v56：登录门禁时隐藏顶部页面标题，仅保留工具区（主题切换） */
+.ac-shell.ac-gated .ac-top-title{display:none}

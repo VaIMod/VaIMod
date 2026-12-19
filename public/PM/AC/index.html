@@ -4,14 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>管理后台 — VaIMod</title>
-<meta name="description" content="VaIMod 管理后台：插件审核与屏蔽回收站、评价管理、媒体管理、用户与角色管理、勋章管理、公告管理、审计日志。">
+<meta name="description" content="VaIMod 独立管理后台（vmacp.pages.dev）：批量插件审核与屏蔽回收站、评价管理、媒体管理（D1+KV 多库）、用户与角色、勋章、公告、审计日志。">
 <meta name="theme-color" content="#0d1117">
 <meta name="color-scheme" content="dark light">
 <meta name="robots" content="noindex,nofollow">
 <link rel="icon" type="image/svg+xml" href="/assets/logo.svg">
 <script src="../../assets/theme-init.js"></script>
-<link rel="stylesheet" href="../assets/pm.css?v=55">
-<link rel="stylesheet" href="../assets/admin.css?v=55">
+<link rel="stylesheet" href="../assets/pm.css?v=56">
+<link rel="stylesheet" href="../assets/admin.css?v=56">
 </head>
 <body class="ac-body">
 <div id="acShell" class="ac-shell">
@@ -99,7 +99,7 @@
           <div class="ac-page-head">
             <div>
               <h2 class="ac-section-title">插件审核</h2>
-              <p>审核开发者提交的新插件与版本更新，通过后立即上线；已上线插件可随时下架、重新上架、编辑信息或屏蔽审核（屏蔽后进入回收站，可随时恢复）。</p>
+              <p>审核开发者提交的新插件与版本更新，通过后立即上线；支持勾选多个插件批量通过 / 驳回 / 下架 / 上架 / 屏蔽 / 恢复 / 彻底删除（删除会释放版本、媒体与缓存占用的空间）。</p>
             </div>
           </div>
           <div class="ac-plugins-filter">
@@ -109,6 +109,7 @@
               <button type="button" class="pm-chip" data-status="published">已上线</button>
               <button type="button" class="pm-chip" data-status="rejected">已驳回</button>
               <button type="button" class="pm-chip" data-status="offline">已下架</button>
+              <button type="button" class="pm-chip" data-status="unlisted">作者已下架</button>
               <button type="button" class="pm-chip" data-status="trash">屏蔽回收站</button>
             </div>
             <form id="adminSearchForm" class="pm-inline-form">
@@ -116,6 +117,7 @@
               <button type="submit" class="pm-btn pm-btn-sm">搜索</button>
             </form>
           </div>
+          <div id="pluginBatchBar" class="ac-batchbar" aria-label="批量操作" hidden></div>
           <div id="adminPluginList" class="ac-list" aria-live="polite"></div>
         </section>
 
@@ -172,13 +174,21 @@
           <div class="ac-page-head">
             <div>
               <h2 class="ac-section-title">媒体管理</h2>
-              <p>管理投稿上传的插件截图与图片（存于内容库 DB_CONTENT）；删除图片会同步从引用它的插件截图中移除。</p>
+              <p>媒体元数据存于独立 D1 库 vaimod-media（DB_MEDIA），图片二进制存于 Workers KV（KV_MEDIA），旧数据自动兼容读取。删除图片会同时释放 KV 二进制并从引用它的插件截图中移除。</p>
             </div>
             <form id="mediaSearchForm" class="pm-inline-form">
               <input id="mediaSearchInput" type="search" placeholder="搜索图片名称 / ID" aria-label="搜索媒体">
+              <select id="mediaKind" aria-label="媒体类型筛选">
+                <option value="">全部类型</option>
+                <option value="screenshot">投稿截图</option>
+                <option value="cover">封面</option>
+                <option value="logo">图标</option>
+                <option value="other">其它</option>
+              </select>
               <button type="submit" class="pm-btn pm-btn-sm">搜索</button>
             </form>
           </div>
+          <div id="mediaUsage" class="ac-usage" hidden></div>
           <div id="mediaGrid" class="ac-media-grid" aria-live="polite"></div>
           <div id="mediaPager" class="pm-pager"></div>
         </section>
@@ -187,7 +197,7 @@
           <div class="ac-page-head">
             <div>
               <h2 class="ac-section-title">公告管理</h2>
-              <p>公告展示在插件集市顶部横幅（仅展示最新一条生效公告）；可设置类型、启用状态与过期时间。</p>
+              <p>公告展示在插件集市顶部横幅（最新一条）与独立公告页 /PM/announcements/；可设置类型、启用状态与过期时间。</p>
             </div>
             <button type="button" id="newAnnBtn" class="pm-btn pm-btn-primary pm-btn-sm">新建公告</button>
           </div>
@@ -312,6 +322,6 @@
   </div>
 </dialog>
 
-<script type="module" src="../assets/admin.js?v=55"></script>
+<script type="module" src="../assets/admin.js?v=56"></script>
 </body>
 </html>

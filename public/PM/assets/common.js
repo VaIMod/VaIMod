@@ -1,4 +1,41 @@
-export const API = '/PM/api';
+// 独立管理后台（vmacp.pages.dev）可在加载本脚本前设置 window.VAIMOD_API_BASE 指向主站 API
+const API_BASE_OVERRIDE = (() => {
+  try {
+    const raw = typeof window !== 'undefined' && window.VAIMOD_API_BASE ? String(window.VAIMOD_API_BASE) : '';
+    return raw.replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+})();
+
+export const API = API_BASE_OVERRIDE || '/PM/api';
+export const IS_CROSS_API = /^https?:\/\//i.test(API_BASE_OVERRIDE);
+
+/** 独立后台跨站访问时保存 Bearer 令牌（普通同源网页仍走 HttpOnly Cookie） */
+export const ADMIN_TOKEN_KEY = 'vaimod_admin_token';
+export function getAdminToken() {
+  try {
+    return localStorage.getItem(ADMIN_TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+export function setAdminToken(token) {
+  try {
+    if (token) localStorage.setItem(ADMIN_TOKEN_KEY, token);
+    else localStorage.removeItem(ADMIN_TOKEN_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+/** 主站 API 的源（用于拼接媒体地址等跨站资源） */
+export function apiOrigin() {
+  try {
+    return new URL(API, location.href).origin;
+  } catch {
+    return location.origin;
+  }
+}
 
 const THEME_KEY = 'vaimod-theme';
 const lightMedia = typeof window !== 'undefined' && window.matchMedia
@@ -71,13 +108,15 @@ export class ApiClientError extends Error {
   }
 }
 
-export async function api(path, { method = 'GET', body, headers = {} } = {}) {
+export async function api(path, { method = 'GET', body, headers = {}, auth = true } = {}) {
+  const token = auth ? getAdminToken() : '';
   const opts = {
     method,
-    credentials: 'same-origin',
+    credentials: IS_CROSS_API ? 'omit' : 'same-origin',
     cache: 'no-store',
     headers: { 'X-PM-Client': 'web', ...headers },
   };
+  if (token) opts.headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) {
     opts.headers['Content-Type'] = 'application/json';
     opts.body = JSON.stringify(body);
@@ -95,6 +134,15 @@ export async function api(path, { method = 'GET', body, headers = {} } = {}) {
     data = null;
   }
   if (!res.ok || !data || data.ok === false) {
+    if (res.status === 401 && token && !path.startsWith('/auth/login')) {
+      // 令牌过期 / 会话被下线：清除本地令牌并通知页面重新登录
+      setAdminToken('');
+      try {
+        window.dispatchEvent(new CustomEvent('vaimod:auth-expired'));
+      } catch {
+        /* ignore */
+      }
+    }
     throw new ApiClientError(
       res.status,
       (data && data.error) || `请求失败（HTTP ${res.status}）`,

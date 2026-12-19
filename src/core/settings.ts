@@ -34,14 +34,28 @@ export function isBuiltinTab(id: string): id is BuiltinTabId {
   return (ALL_TAB_IDS as string[]).includes(id);
 }
 
-/** 从插件 Tab 标识中取出插件 id（非插件 Tab 返回 null） */
+/** 从插件 Tab 标识中取出插件 id（`plug:<id>` 与 `plug:<id>:<pageId>` 都返回 <id>；非插件 Tab 返回 null） */
 export function pluginIdOfTab(id: string): string | null {
-  return id.startsWith('plug:') ? id.slice(5) : null;
+  if (!id.startsWith('plug:')) return null;
+  return id.slice(5).split(':')[0] || null;
 }
 
-/** 取得任意 Tab 的显示名（内置查表，插件页由调用方另行传入插件名） */
+/** 从插件 Tab 标识中取出子页面 id（主标签页返回 ''） */
+export function pluginPageOfTab(id: string): string {
+  if (!id.startsWith('plug:')) return '';
+  const parts = id.slice(5).split(':');
+  return parts.length > 1 ? parts[1] || '' : '';
+}
+
+/** 拼装插件标签页标识：pageId 为空即插件主标签页 */
+export function pluginTabId(pluginId: string, pageId = ''): TabId {
+  return `plug:${pluginId}${pageId ? `:${pageId}` : ''}` as TabId;
+}
+
+/** 取得任意 Tab 的显示名（内置查表；插件页优先用完整 Tab id 查 pluginNames，再回退插件名） */
 export function tabLabel(id: TabId, pluginNames?: Record<string, string>): string {
   if (isBuiltinTab(id)) return TAB_LABELS[id];
+  if (pluginNames && pluginNames[id]) return pluginNames[id];
   const pid = pluginIdOfTab(id);
   if (pid && pluginNames?.[pid]) return pluginNames[pid];
   return pid ?? String(id);
@@ -122,8 +136,8 @@ export function defaultSettings(): Settings {
 function isTabId(x: unknown): x is TabId {
   if (typeof x !== 'string') return false;
   if ((ALL_TAB_IDS as string[]).includes(x)) return true;
-  // 插件页：plug:<插件 id>（id 规则与 plugins.ts 的 ID_RE 对齐）
-  return /^plug:[a-z0-9][a-z0-9_-]{1,47}$/.test(x);
+  // 插件页：plug:<插件 id> 或自定义子页面 plug:<插件 id>:<页面 id>
+  return /^plug:[a-z0-9][a-z0-9_-]{1,47}(:[a-z0-9][a-z0-9_-]{0,23})?$/.test(x);
 }
 
 /**

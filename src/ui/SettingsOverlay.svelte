@@ -462,10 +462,17 @@
     for (const p of pluginRegistry.list()) m[p.def.id] = p.def.name;
     return m;
   });
-  /** Tab 显示名：内置查表；插件页查已安装插件名（插件已卸载时回退到 id） */
+  /** Tab 显示名：内置查表；插件主页面用插件名，自定义子页面显示「插件名 · 页面名」 */
   function labelOf(id: TabId): string {
     if (isBuiltinTab(id)) return TAB_LABELS[id];
-    const pid = id.startsWith('plug:') ? id.slice(5) : id;
+    const pid = pluginIdOfTab(id) || id;
+    const pageId = id.startsWith('plug:') ? id.slice(5).split(':')[1] || '' : '';
+    if (pageId) {
+      const p = pluginRegistry.get(pid);
+      const pg = p ? (p.def.pages || []).find((x) => x.id === pageId) : undefined;
+      if (p && pg) return `${p.def.name} · ${pg.name || pg.id}`;
+      return pluginNames[pid] ? `${pluginNames[pid]} · ${pageId}` : pid;
+    }
     return pluginNames[pid] ?? pid;
   }
   /**

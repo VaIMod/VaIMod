@@ -21,9 +21,29 @@ binding = "DB_SOCIAL"
 database_name = "vaimod-social"
 database_id = "909bd149-e24d-4037-8fa4-dbb7f275a362"
 
+# v56 分库：媒体元数据库（图片二进制存 KV_MEDIA）与独立审计库
+[[d1_databases]]
+binding = "DB_MEDIA"
+database_name = "vaimod-media"
+database_id = "cea9b9cd-0a53-494f-86e7-fde21c112068"
+
+[[d1_databases]]
+binding = "DB_AUDIT"
+database_name = "vaimod-audit"
+database_id = "37ab5102-8a0a-4dc2-9085-2d5fa369197c"
+
+# KV 分命名空间：KV=会话/限流/临时状态，KV_MEDIA=媒体二进制，KV_CACHE=公开内容缓存
 [[kv_namespaces]]
 binding = "KV"
 id = "7cc3e35c5e0d4ae495ff143bc5043cde"
+
+[[kv_namespaces]]
+binding = "KV_MEDIA"
+id = "3986b594ccf443f7a89f71a70c61055a"
+
+[[kv_namespaces]]
+binding = "KV_CACHE"
+id = "007abc9407c142318c6d7e2165fd6f24"
 
 [vars]
 TURNSTILE_SITE_KEY = "0x4AAAAAAG18LoEQHA5BXOjE"

@@ -41,7 +41,7 @@ async function findUserByLogin(env, identifier) {
 
 export async function register(ctx) {
   const { env, request } = ctx;
-  assertSameSite(request, ctx.url);
+  assertSameSite(request, ctx.url, ctx.env);
   await rateLimit(env, request, 'register', 8, 3600);
   const body = await readJson(request, 450_000);
   const username = validateUsername(body.username);
@@ -100,7 +100,7 @@ export async function register(ctx) {
 
 export async function login(ctx) {
   const { env, request } = ctx;
-  assertSameSite(request, ctx.url);
+  assertSameSite(request, ctx.url, ctx.env);
   await rateLimit(env, request, 'login-ip', 20, 900);
   const body = await readJson(request, 20_000);
   const identifier = String(body.username || body.identifier || body.email || '').trim();
@@ -163,8 +163,11 @@ export async function login(ctx) {
   }
   await audit(env, request, row.id, 'auth.login', 'user', row.id, '');
   const outUser = await attachMedals(env, publicUser({ ...row, last_login_at: now }));
+  // 独立管理后台（vmacp.pages.dev）跨站访问时使用 Bearer 令牌；普通网页登录仍只用 HttpOnly Cookie。
+  const payload = { ok: true, user: outUser };
+  if (body.admin === true) payload.token = sess.token;
   return json(
-    { ok: true, user: outUser },
+    payload,
     200,
     { 'Set-Cookie': sessionCookie(request, sess.token) },
   );
@@ -174,7 +177,7 @@ export async function logout(ctx) {
   const { env, request } = ctx;
   const client = request.headers.get('X-PM-Client') || '';
   if (client === 'userscript') assertUserScript(request);
-  else assertSameSite(request, ctx.url);
+  else assertSameSite(request, ctx.url, ctx.env);
   const auth = await getAuth(env, request);
   await destroySession(env, request);
   if (auth) await audit(env, request, auth.user.id, 'auth.logout', 'user', auth.user.id, '');
@@ -214,7 +217,7 @@ export async function listSessions(ctx) {
 
 export async function revokeSessions(ctx) {
   const { env, request } = ctx;
-  assertSameSite(request, ctx.url);
+  assertSameSite(request, ctx.url, ctx.env);
   const { user, tokenHash } = await requireUser(env, request);
   await rateLimit(env, request, 'sessions-revoke', 40, 3600);
   const body = await readJson(request, 2000);
@@ -273,7 +276,7 @@ export async function revokeSessions(ctx) {
 
 export async function updateProfile(ctx) {
   const { env, request } = ctx;
-  assertSameSite(request, ctx.url);
+  assertSameSite(request, ctx.url, ctx.env);
   const { user } = await requireUser(env, request);
   await rateLimit(env, request, 'profile', 30, 3600);
   const body = await readJson(request, 400_000);
@@ -311,7 +314,7 @@ export async function updateProfile(ctx) {
 
 export async function changePassword(ctx) {
   const { env, request } = ctx;
-  assertSameSite(request, ctx.url);
+  assertSameSite(request, ctx.url, ctx.env);
   const { user, tokenHash } = await requireUser(env, request);
   await rateLimit(env, request, 'password', 10, 3600);
   const body = await readJson(request, 10_000);
@@ -398,7 +401,7 @@ export async function deviceCode(ctx) {
 
 export async function deviceApprove(ctx) {
   const { env, request } = ctx;
-  assertSameSite(request, ctx.url);
+  assertSameSite(request, ctx.url, ctx.env);
   if ((request.headers.get('X-PM-Client') || '') !== 'web') {
     throw new ApiError(403, '请在网页端确认授权', 'WEB_ONLY');
   }

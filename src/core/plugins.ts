@@ -144,6 +144,24 @@ export interface PluginAsyncDef {
   timeout: number;
 }
 
+/**
+ * 插件自定义页面（一个插件除主标签页外，还能声明多个独立子页面）。
+ *
+ * 每个页面与主标签页完全同权：独立的 html / css / code / refresh，
+ * 共享同一份插件设置（ctx.settings）与插件私有存储（ctx.store），
+ * 标签页标识为 `plug:<插件 id>:<页面 id>`，由面板统一渲染、刷新与销毁。
+ */
+export interface PluginPageDef {
+  /** 页面 id（小写字母/数字/下划线/短横线，1–24 位，在同一插件内唯一） */
+  id: string;
+  /** 标签页显示名（缺省用页面 id） */
+  name: string;
+  html: string;
+  css: string;
+  code: string;
+  refresh: string;
+}
+
 /** 解析后的插件定义（可直接用于渲染与执行） */
 export interface PluginDef {
   id: string;
@@ -178,6 +196,8 @@ export interface PluginDef {
   async: PluginAsyncDef;
   /** 市场元信息（插件清单里填写；见 PluginMarketDef） */
   market: PluginMarketDef;
+  /** 自定义子页面（仅 type:'ext' 生效；每个页面成为独立标签页 plug:<id>:<pageId>） */
+  pages: PluginPageDef[];
   /** 其它内容（任意 JSON 可序列化数据；原样透传给 code） */
   extra: Record<string, unknown>;
 }
@@ -267,8 +287,42 @@ export interface PluginProjectApi {
   onCaptured(cb: (e: PluginCapturedInfo) => void): () => void;
 }
 
+/** 引擎运行时 API（ctx.api 与 window.VaIMod.api 同源） */
+export interface PluginRuntimeApi {
+  /** 打开指定标签页：'vars' | 'ccw' | 'market' | 'feishu' | 'plug:<插件id>' | 'plug:<插件id>:<页面id>' */
+  openTab(tabId: string): boolean;
+  /** 打开某个插件的标签页（可选子页面 id） */
+  openPlugin(pluginId: string, pageId?: string): boolean;
+  /** 当前已安装插件清单（含各自的自定义页面） */
+  listPlugins(): Array<{
+    id: string;
+    name: string;
+    version: string;
+    type: string;
+    enabled: boolean;
+    pages: Array<{ id: string; name: string }>;
+  }>;
+  /** 当前面板可见标签页（含激活状态） */
+  listTabs(): Array<{ id: string; label: string; active: boolean; pluginId: string; pageId: string }>;
+  /** 变量只读快照（与 ctx.variables() 同结构） */
+  getVariables(): ReadonlyArray<{
+    id: string;
+    name: string;
+    kind: 'variable' | 'list';
+    value: unknown;
+    isCloud: boolean;
+    targetId: string;
+    targetName: string;
+    isLocked: boolean;
+  }>;
+  /** 面板提示 */
+  toast(text: string, kind?: 'ok' | 'err'): void;
+}
+
 /** 插件运行上下文：暴露给插件 code 的能力面（受控，不给 DOM 之外的越权面） */
 export interface PluginContext {
+  /** 打开本插件的某个自定义页面（等价于 api.openPlugin(id, pageId)） */
+  openPage(pageId: string): boolean;
   /** 该插件自己的内容容器（已挂载 html 之后） */
   root: HTMLElement;
   /** 插件私有存储（localStorage 命名空间隔离，key 自动加前缀） */
@@ -363,6 +417,11 @@ export interface PluginContext {
   };
   /** 补丁专属能力（仅 type:'patch' 存在；扩展为 undefined） */
   patch?: PatchApi;
+  /**
+   * VaIMod 引擎运行时 API（v56）：在插件内调用本体能力。
+   * 等价于全局 `window.VaIMod.api`，但额外带 ctx 版 `openPage(pageId)`（打开本插件的子页面）。
+   */
+  api: PluginRuntimeApi;
   /** 插件标识（日志用） */
   id: string;
   /** 其它内容原样透传 */
@@ -747,6 +806,38 @@ export function parsePluginSource(src: string): PluginDef {
     }
   }
 
+  // 自定义页面：pages: [{ id, name, html, css, code, refresh }]
+  // 容忍脏数据：非法 id / 重复 id 直接跳过，最多 8 个页面，每页 code 与主 code 同样规整。
+  const rawPages = pick('pages');
+  const pages: PluginPageDef[] = [];
+  if (Array.isArray(rawPages)) {
+    const seenPages = new Set<string>();
+    for (const raw of rawPages.slice(0, 8)) {
+      if (!raw || typeof raw !== 'object') continue;
+      const o = raw as Record<string, unknown>;
+      const pid = asString(o.id).trim().toLowerCase();
+      if (!/^[a-z0-9][a-z0-9_-]{0,23}$/.test(pid) || seenPages.has(pid)) continue;
+      seenPages.add(pid);
+      const pname = asString(o.name).trim() || pid;
+      const pcode = o.code;
+      const prefresh = o.refresh;
+      pages.push({
+        id: pid,
+        name: pname.slice(0, 24),
+        html: asString(o.html),
+        css: asString(o.css),
+        code:
+          typeof pcode === 'function'
+            ? functionCodeToString(pcode as (...args: unknown[]) => unknown)
+            : asString(pcode),
+        refresh:
+          typeof prefresh === 'function'
+            ? functionCodeToString(prefresh as (...args: unknown[]) => unknown)
+            : asString(prefresh),
+      });
+    }
+  }
+
   return {
     id,
     name,
@@ -771,6 +862,7 @@ export function parsePluginSource(src: string): PluginDef {
     settings: normalizeSettingsDefs(settingsInput),
     async: asyncDef,
     market: marketDef,
+    pages,
     extra,
   };
 }
@@ -812,6 +904,7 @@ export function serializePluginDef(def: PluginDef): string {
   if (def.refresh) lines.push(`  refresh: ${q(def.refresh)},`);
   if (def.settingsCss) lines.push(`  settingsCss: ${q(def.settingsCss)},`);
   if (def.settings.length > 0) lines.push(`  settings: ${JSON.stringify(def.settings, null, 2)},`);
+  if (def.pages && def.pages.length > 0) lines.push(`  pages: ${JSON.stringify(def.pages, null, 2)},`);
   // 异步加载定义：只写非默认项，导出的插件源码保持精简且与解析端往返一致
   const a = def.async;
   if (a && (a.code || a.waitVm || a.load || a.timeout > 0 || a.lazy !== (def.type !== 'patch'))) {

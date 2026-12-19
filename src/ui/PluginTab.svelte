@@ -6,7 +6,7 @@
   //   ③ 执行插件 code，并注入受控 ctx（store / settings / variables / toast）
   //   ④ 设置项变化时重建（settings 作为 ctx 的输入，变化即重跑 code）
   import { onDestroy, untrack } from 'svelte';
-  import type { InstalledPlugin, PluginContext, PluginProjectApi } from '../core/plugins';
+  import type { InstalledPlugin, PluginContext, PluginProjectApi, PluginRuntimeApi } from '../core/plugins';
   import { runPluginBoot, runPluginRefresh, makePluginStore, pluginRegistry } from '../core/plugin-registry';
   import { createPluginUI, type PluginUIApi } from '../core/plugin-ui';
   import { scopeCss } from '../core/plugin-css';
@@ -32,6 +32,7 @@
     onWrite,
     waitVm,
     bridge,
+    runtimeApi,
     headless = false,
   }: {
     plugin: InstalledPlugin;
@@ -49,6 +50,8 @@
     waitVm?: (timeoutMs: number) => Promise<boolean>;
     /** 桥接实例：只用于 ctx.vm 只读句柄（插件定位 VM 的廉价通道，替代全页暴力扫描） */
     bridge?: ScratchVM;
+    /** 引擎运行时 API（面板注入；ctx.api / ctx.openPage 由此派生） */
+    runtimeApi?: PluginRuntimeApi;
     /**
      * 常驻无界面模式（供 async.lazy === false 的扩展使用）：不渲染宿主节点、
      * 不注入 html/css，root 用游离 div —— code 照常执行（订阅 / 定时器 / 写变量
@@ -286,6 +289,29 @@
       toast(text, kind = 'ok') {
         onToast?.(text, kind);
       },
+      api: {
+        openTab: (tabId: string) => (runtimeApi ? runtimeApi.openTab(tabId) : false),
+        openPlugin: (pluginId: string, pageId?: string) =>
+          runtimeApi ? runtimeApi.openPlugin(pluginId, pageId) : false,
+        listPlugins: () => (runtimeApi ? runtimeApi.listPlugins() : []),
+        listTabs: () => (runtimeApi ? runtimeApi.listTabs() : []),
+        getVariables: () =>
+          runtimeApi
+            ? runtimeApi.getVariables()
+            : variables.map((v) => ({
+                id: v.id,
+                name: v.name,
+                kind: v.kind,
+                value: v.value,
+                isCloud: v.isCloud,
+                targetId: v.targetId,
+                targetName: v.targetName,
+                isLocked: v.isLocked,
+              })),
+        toast: (text: string, kind: 'ok' | 'err' = 'ok') => onToast?.(text, kind),
+      },
+      openPage: (pageId: string) =>
+        runtimeApi ? runtimeApi.openPlugin(plugin.def.id, pageId) : false,
       vm: {
         get() {
           try {

@@ -3,7 +3,23 @@ import { ApiError, json, ok, readJson, assertSameSite, parseIntRange, cleanStrin
 import { rateLimit, randomId, SLUG_RE, validateImageDataUrl } from '../security.js';
 import { requireUser, getAuth, audit, ROLE_RANK } from '../auth.js';
 import { getUserMedals } from '../medals.js';
-import { contentDb, mainDb, findUsersByIds } from '../db.js';
+import { contentDb, mainDb, mediaDb, kvCache, findUsersByIds } from '../db.js';
+import {
+  MEDIA_MAX_BYTES,
+  MEDIA_MAX_PER_USER,
+  MEDIA_MAX_BYTES_PER_USER,
+  MEDIA_ID_RE,
+  MEDIA_KINDS,
+  decodeDataUrl,
+  mediaPublic,
+  readMediaBytes,
+  writeMediaBytes,
+  readMediaMeta,
+  deleteMediaRow,
+  mediaUsage,
+  digestBytes,
+} from '../media.js';
+import { purgePlugin, clearPluginCache } from '../cleanup.js';
 import {
   validatePluginSubmission,
   preparePluginRow,
@@ -18,10 +34,6 @@ import {
 } from '../plugins.js';
 
 const CORS_PUBLIC = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Max-Age': '600' };
-const MEDIA_MAX_BYTES = 512 * 1024;
-const MEDIA_MAX_PER_USER = 80;
-const MEDIA_KINDS = ['screenshot', 'cover', 'logo', 'other'];
-const MEDIA_ID_RE = /^md_[A-Za-z0-9_-]{6,40}$/;
 
 function originOf(ctx) {
   return ctx.url.origin;
@@ -39,7 +51,7 @@ export async function meta(ctx) {
   let announcement = null;
   try {
     const p = await contentDb(env)
-      .prepare("SELECT COUNT(*) AS n FROM plugins WHERE live_version IS NOT NULL AND status != 'offline' AND shielded = 0")
+      .prepare("SELECT COUNT(*) AS n FROM plugins WHERE live_version IS NOT NULL AND status != 'offline' AND unlisted = 0 AND shielded = 0")
       .first();
     const u = await mainDb(env).prepare('SELECT COUNT(*) AS n FROM users').first();
     stats = { plugins: Number(p?.n || 0), users: Number(u?.n || 0) };
@@ -84,6 +96,45 @@ export async function meta(ctx) {
   );
 }
 
+// ---------------- 公开：公告列表（独立公告页） ----------------
+
+export async function listAnnouncementsPublic(ctx) {
+  const { env, request, url } = ctx;
+  await rateLimit(env, request, 'public-ann', 90, 60);
+  const page = parseIntRange(url.searchParams.get('page'), 1, 1, 50);
+  const limit = parseIntRange(url.searchParams.get('limit'), 10, 1, 30);
+  const now = Math.floor(Date.now() / 1000);
+  const db = mainDb(env);
+  let items = [];
+  let total = 0;
+  try {
+    const totalRow = await db
+      .prepare('SELECT COUNT(*) AS n FROM announcements WHERE active = 1 AND (expires_at IS NULL OR expires_at > ?)')
+      .bind(now)
+      .first();
+    total = Number(totalRow?.n || 0);
+    const rows = await db
+      .prepare(
+        `SELECT id, title, content, kind, created_at, expires_at FROM announcements
+         WHERE active = 1 AND (expires_at IS NULL OR expires_at > ?)
+         ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+      )
+      .bind(now, limit, (page - 1) * limit)
+      .all();
+    items = (rows.results || []).map((a) => ({
+      id: a.id,
+      title: a.title,
+      content: a.content || '',
+      kind: ['info', 'warn', 'success'].includes(a.kind) ? a.kind : 'info',
+      createdAt: a.created_at,
+      expiresAt: a.expires_at || null,
+    }));
+  } catch {
+    items = [];
+  }
+  return json({ ok: true, items, total, page, limit }, 200, { ...CORS_PUBLIC, 'Cache-Control': 'public, max-age=20' });
+}
+
 // ---------------- 公开：插件列表 / 详情 / 下载 / 公开资料 ----------------
 
 export async function listPlugins(ctx) {
@@ -96,7 +147,7 @@ export async function listPlugins(ctx) {
   const sort = url.searchParams.get('sort') || 'featured';
   const db = contentDb(env);
 
-  const where = ["p.live_version IS NOT NULL", "p.status != 'offline'", 'p.shielded = 0'];
+  const where = ["p.live_version IS NOT NULL", "p.status != 'offline'", 'p.unlisted = 0', 'p.shielded = 0'];
   const binds = [];
   if (q) {
     const like = `%${escapeLike(q)}%`;
@@ -149,7 +200,7 @@ export async function pluginDetail(ctx, slug) {
   const row = await contentDb(env)
     .prepare(
       `SELECT p.* FROM plugins p
-       WHERE p.slug = ? COLLATE NOCASE AND p.live_version IS NOT NULL AND p.status != 'offline' AND p.shielded = 0`,
+       WHERE p.slug = ? COLLATE NOCASE AND p.live_version IS NOT NULL AND p.status != 'offline' AND p.unlisted = 0 AND p.shielded = 0`,
     )
     .bind(slug)
     .first();
@@ -181,10 +232,10 @@ export async function pluginDownload(ctx, slug, waitUntil) {
   const { env, request } = ctx;
   await rateLimit(env, request, 'public-download', 180, 60);
   if (!SLUG_RE.test(slug)) throw new ApiError(404, '插件不存在', 'NOT_FOUND');
-  const cacheKey = `pm:live:${slug}`;
+  const cacheKey = `live:${slug}`;
   let live = null;
   try {
-    live = await env.KV.get(cacheKey, 'json');
+    live = await kvCache(env).get(cacheKey, 'json');
   } catch {
     live = null;
   }
@@ -193,14 +244,14 @@ export async function pluginDownload(ctx, slug, waitUntil) {
       .prepare(
         `SELECT v.code, v.code_sha256, v.version
          FROM plugins p JOIN plugin_versions v ON v.plugin_id = p.id AND v.version = p.live_version
-         WHERE p.slug = ? COLLATE NOCASE AND p.live_version IS NOT NULL AND p.status != 'offline' AND p.shielded = 0`,
+         WHERE p.slug = ? COLLATE NOCASE AND p.live_version IS NOT NULL AND p.status != 'offline' AND p.unlisted = 0 AND p.shielded = 0`,
       )
       .bind(slug)
       .first();
     if (!row) throw new ApiError(404, '插件不存在或已下架', 'NOT_FOUND');
     live = { code: row.code, sha: row.code_sha256, version: row.version };
     try {
-      await env.KV.put(cacheKey, JSON.stringify(live), { expirationTtl: 3600 });
+      await kvCache(env).put(cacheKey, JSON.stringify(live), { expirationTtl: 3600 });
     } catch {
       /* ignore */
     }
@@ -215,7 +266,7 @@ export async function pluginDownload(ctx, slug, waitUntil) {
   const bump = async () => {
     try {
       await contentDb(env)
-        .prepare('UPDATE plugins SET downloads = downloads + 1 WHERE slug = ? COLLATE NOCASE AND shielded = 0')
+        .prepare('UPDATE plugins SET downloads = downloads + 1 WHERE slug = ? COLLATE NOCASE AND shielded = 0 AND unlisted = 0')
         .bind(slug)
         .run();
     } catch {
@@ -254,7 +305,7 @@ export async function publicProfile(ctx, username) {
   const plugs = await contentDb(env)
     .prepare(
       `SELECT slug, name, summary, category, tags, icon, logo, live_version, downloads, rating_avg, rating_count, published_at
-       FROM plugins WHERE owner_id = ? AND live_version IS NOT NULL AND status != 'offline' AND shielded = 0
+       FROM plugins WHERE owner_id = ? AND live_version IS NOT NULL AND status != 'offline' AND unlisted = 0 AND shielded = 0
        ORDER BY published_at DESC LIMIT 30`,
     )
     .bind(row.id)
@@ -327,7 +378,7 @@ async function findLivePluginBySlug(env, slug) {
   if (!SLUG_RE.test(String(slug || ''))) throw new ApiError(404, '插件不存在', 'NOT_FOUND');
   const row = await contentDb(env)
     .prepare(
-      "SELECT * FROM plugins WHERE slug = ? COLLATE NOCASE AND live_version IS NOT NULL AND status != 'offline' AND shielded = 0",
+      "SELECT * FROM plugins WHERE slug = ? COLLATE NOCASE AND live_version IS NOT NULL AND status != 'offline' AND unlisted = 0 AND shielded = 0",
     )
     .bind(slug)
     .first();
@@ -391,7 +442,7 @@ export async function listReviews(ctx, slug) {
 
 export async function submitReview(ctx, slug) {
   const { env, request } = ctx;
-  assertSameSite(request, ctx.url);
+  assertSameSite(request, ctx.url, ctx.env);
   const { user } = await requireUser(env, request);
   await rateLimit(env, request, 'review-submit', 30, 3600);
   const plugin = await findLivePluginBySlug(env, slug);
@@ -434,7 +485,7 @@ export async function submitReview(ctx, slug) {
 
 export async function deleteMyReview(ctx, slug) {
   const { env, request } = ctx;
-  assertSameSite(request, ctx.url);
+  assertSameSite(request, ctx.url, ctx.env);
   const { user } = await requireUser(env, request);
   const plugin = await findLivePluginBySlug(env, slug);
   const db = contentDb(env);
@@ -451,7 +502,7 @@ export async function deleteMyReview(ctx, slug) {
 
 export async function replyReview(ctx, id) {
   const { env, request } = ctx;
-  assertSameSite(request, ctx.url);
+  assertSameSite(request, ctx.url, ctx.env);
   const { user } = await requireUser(env, request);
   await rateLimit(env, request, 'review-reply', 60, 3600);
   const db = contentDb(env);
@@ -484,50 +535,16 @@ export async function replyReview(ctx, id) {
   return ok({ review: publicReview(fresh, users.get(fresh.user_id)) });
 }
 
-// ---------------- 媒体库（插件截图 / 图片） ----------------
-
-function decodeDataUrl(dataUrl) {
-  const idx = dataUrl.indexOf(',');
-  const meta = dataUrl.slice(0, idx);
-  const mime = /^data:([^;]+)/.exec(meta)?.[1] || 'application/octet-stream';
-  const b64 = dataUrl.slice(idx + 1);
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return { mime: mime === 'image/jpg' ? 'image/jpeg' : mime, bytes };
-}
-
-function mediaPublic(ctx, row, withOwner = false) {
-  const out = {
-    id: row.id,
-    ownerId: row.owner_id,
-    pluginId: row.plugin_id || null,
-    kind: row.kind || 'screenshot',
-    name: row.name || '',
-    mime: row.mime,
-    size: Number(row.size || 0),
-    width: Number(row.width || 0),
-    height: Number(row.height || 0),
-    createdAt: row.created_at,
-    url: `${originOf(ctx)}/PM/api/media/${encodeURIComponent(row.id)}`,
-  };
-  if (withOwner) {
-    out.ownerUsername = row.owner_username || '';
-    out.ownerName = row.owner_name || '';
-    out.pluginSlug = row.plugin_slug || '';
-    out.pluginName = row.plugin_name || '';
-  }
-  return out;
-}
+// ---------------- 媒体库（DB_MEDIA 元数据 + KV_MEDIA 二进制） ----------------
 
 export async function getMedia(ctx, id) {
   const { env, request } = ctx;
   if (!MEDIA_ID_RE.test(String(id || ''))) throw new ApiError(404, '图片不存在', 'NOT_FOUND');
-  const row = await contentDb(env).prepare('SELECT * FROM media WHERE id = ?').bind(id).first();
+  const row = await readMediaMeta(env, id);
   if (!row) throw new ApiError(404, '图片不存在', 'NOT_FOUND');
-  const etag = `"${row.id}"`;
+  const etag = `"${row.id}${row.sha256 ? '-' + String(row.sha256).slice(0, 12) : ''}"`;
   const baseHeaders = {
-    'Content-Type': row.mime,
+    'Content-Type': row.mime || 'image/png',
     'Cache-Control': 'public, max-age=31536000, immutable',
     ETag: etag,
     'X-Content-Type-Options': 'nosniff',
@@ -535,42 +552,49 @@ export async function getMedia(ctx, id) {
     ...CORS_PUBLIC,
   };
   if (request.headers.get('If-None-Match') === etag) return new Response(null, { status: 304, headers: baseHeaders });
-  const { bytes } = decodeDataUrl(row.data);
+  const bytes = await readMediaBytes(env, row);
   return new Response(bytes, { status: 200, headers: { ...baseHeaders, 'Content-Length': String(bytes.length) } });
 }
 
-/** 把某个媒体从所有插件的 screenshots 列表中移除 */
-async function detachMediaFromPlugins(env, mediaId) {
-  const db = contentDb(env);
-  const rows = await db
-    .prepare("SELECT id, screenshots FROM plugins WHERE screenshots LIKE ? ESCAPE '\\'")
-    .bind(`%${mediaId}%`)
-    .all();
-  for (const r of rows.results || []) {
-    const before = parseList(r.screenshots, 20);
-    const list = before.filter((x) => x !== mediaId);
-    if (list.length !== before.length) {
-      await db.prepare('UPDATE plugins SET screenshots = ? WHERE id = ?').bind(JSON.stringify(list), r.id).run();
-    }
-  }
-}
-
 export async function devListMedia(ctx) {
-  const { env, request } = ctx;
+  const { env, request, url } = ctx;
   const { user } = await requireUser(env, request);
-  const rows = await contentDb(env)
-    .prepare('SELECT * FROM media WHERE owner_id = ? ORDER BY created_at DESC LIMIT 120')
-    .bind(user.id)
-    .all();
-  return ok({ items: (rows.results || []).map((r) => mediaPublic(ctx, r)) });
+  const kind = cleanString(url.searchParams.get('kind') || '', 20);
+  const page = parseIntRange(url.searchParams.get('page'), 1, 1, 200);
+  const limit = parseIntRange(url.searchParams.get('limit'), 48, 1, 100);
+  const db = mediaDb(env);
+  let rows;
+  let totalRow;
+  if (MEDIA_KINDS.includes(kind)) {
+    totalRow = await db.prepare('SELECT COUNT(*) AS n FROM media WHERE owner_id = ? AND kind = ?').bind(user.id, kind).first();
+    rows = await db
+      .prepare('SELECT * FROM media WHERE owner_id = ? AND kind = ? ORDER BY created_at DESC LIMIT ? OFFSET ?')
+      .bind(user.id, kind, limit, (page - 1) * limit)
+      .all();
+  } else {
+    totalRow = await db.prepare('SELECT COUNT(*) AS n FROM media WHERE owner_id = ?').bind(user.id).first();
+    rows = await db
+      .prepare('SELECT * FROM media WHERE owner_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?')
+      .bind(user.id, limit, (page - 1) * limit)
+      .all();
+  }
+  const usage = await mediaUsage(env, user.id);
+  return ok({
+    items: (rows.results || []).map((r) => mediaPublic(ctx, r)),
+    total: Number(totalRow?.n || 0),
+    page,
+    limit,
+    usage,
+    limits: { maxCount: MEDIA_MAX_PER_USER, maxBytes: MEDIA_MAX_BYTES_PER_USER, maxFileBytes: MEDIA_MAX_BYTES },
+  });
 }
 
 export async function devUploadMedia(ctx) {
   const { env, request } = ctx;
-  assertSameSite(request, ctx.url);
+  assertSameSite(request, ctx.url, ctx.env);
   const { user } = await requireUser(env, request);
-  await rateLimit(env, request, 'media-upload', 60, 3600);
-  const body = await readJson(request, 800_000);
+  await rateLimit(env, request, 'media-upload', 90, 3600);
+  const body = await readJson(request, 2_200_000);
   const data = validateImageDataUrl(typeof body.data === 'string' ? body.data : '', {
     maxBytes: MEDIA_MAX_BYTES,
     label: '图片',
@@ -580,39 +604,54 @@ export async function devUploadMedia(ctx) {
   const name = cleanString(body.name ?? '', 80) || (kind === 'screenshot' ? 'screenshot.png' : 'image.png');
   const width = parseIntRange(body.width, 0, 0, 20000);
   const height = parseIntRange(body.height, 0, 0, 20000);
-  const db = contentDb(env);
-  const cnt = await db.prepare('SELECT COUNT(*) AS n FROM media WHERE owner_id = ?').bind(user.id).first();
-  if (Number(cnt?.n || 0) >= MEDIA_MAX_PER_USER) {
+  const { mime, bytes } = decodeDataUrl(data);
+  const usage = await mediaUsage(env, user.id);
+  if (usage.count >= MEDIA_MAX_PER_USER) {
     throw new ApiError(400, `媒体库已满（最多 ${MEDIA_MAX_PER_USER} 张），请先删除不用的图片`, 'MEDIA_FULL');
   }
-  const { mime, bytes } = decodeDataUrl(data);
+  if (usage.bytes + bytes.length > MEDIA_MAX_BYTES_PER_USER) {
+    throw new ApiError(
+      400,
+      `媒体库空间不足（上限 ${Math.round(MEDIA_MAX_BYTES_PER_USER / 1024 / 1024)}MB），请先删除不用的图片`,
+      'MEDIA_QUOTA',
+    );
+  }
   const id = randomId('md_');
   const now = Math.floor(Date.now() / 1000);
-  await db
-    .prepare(
-      'INSERT INTO media (id, owner_id, plugin_id, kind, name, mime, size, width, height, data, created_at) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)',
-    )
-    .bind(id, user.id, kind, name, mime, bytes.length, width, height, data, now)
-    .run();
-  await audit(env, request, user.id, 'media.upload', 'media', id, `${name}（${Math.ceil(bytes.length / 1024)}KB）`);
-  const row = await db.prepare('SELECT * FROM media WHERE id = ?').bind(id).first();
-  return json({ ok: true, media: mediaPublic(ctx, row) }, 201);
+  const sha256 = await digestBytes(bytes);
+  try {
+    await writeMediaBytes(env, id, bytes);
+  } catch {
+    throw new ApiError(503, '媒体存储暂时不可用，请稍后重试', 'MEDIA_STORAGE');
+  }
+  try {
+    await mediaDb(env)
+      .prepare(
+        'INSERT INTO media (id, owner_id, plugin_id, kind, name, mime, size, width, height, sha256, legacy, created_at) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, 0, ?)',
+      )
+      .bind(id, user.id, kind, name, mime, bytes.length, width, height, sha256, now)
+      .run();
+  } catch (err) {
+    await deleteMediaRow(env, { id, size: bytes.length }, { detach: false }).catch(() => null);
+    throw err;
+  }
+  await audit(env, request, user.id, 'media.upload', 'media', id, `${name}（${Math.ceil(bytes.length / 1024)}KB · ${kind}）`);
+  const row = await mediaDb(env).prepare('SELECT * FROM media WHERE id = ?').bind(id).first();
+  return json({ ok: true, media: mediaPublic(ctx, row), usage: { count: usage.count + 1, bytes: usage.bytes + bytes.length } }, 201);
 }
 
 export async function devDeleteMedia(ctx, id) {
   const { env, request } = ctx;
-  assertSameSite(request, ctx.url);
+  assertSameSite(request, ctx.url, ctx.env);
   const { user } = await requireUser(env, request);
-  const db = contentDb(env);
   if (!MEDIA_ID_RE.test(String(id || ''))) throw new ApiError(404, '图片不存在', 'NOT_FOUND');
-  const row = await db.prepare('SELECT * FROM media WHERE id = ?').bind(id).first();
+  const row = await readMediaMeta(env, id);
   if (!row) throw new ApiError(404, '图片不存在', 'NOT_FOUND');
   const isAdmin = (ROLE_RANK[user.role] || 0) >= ROLE_RANK.admin;
   if (row.owner_id !== user.id && !isAdmin) throw new ApiError(403, '无权删除该图片', 'FORBIDDEN');
-  await db.prepare('DELETE FROM media WHERE id = ?').bind(id).run();
-  await detachMediaFromPlugins(env, id);
+  await deleteMediaRow(env, row);
   await audit(env, request, user.id, 'media.delete', 'media', id, row.name || id);
-  return ok({ deleted: true });
+  return ok({ deleted: true, freedBytes: Number(row.size || 0) });
 }
 
 // ---------------- 开发者投稿路由 ----------------
@@ -651,6 +690,7 @@ function devPlugin(row, includeCode = false) {
     rejectReason: row.reject_reason || '',
     shielded: !!row.shielded,
     shieldReason: row.shield_reason || '',
+    unlisted: !!row.unlisted,
     liveVersion: row.live_version || null,
     downloads: Number(row.downloads || 0),
     ratingAvg: Number(row.rating_avg || 0),
@@ -668,16 +708,16 @@ function devPlugin(row, includeCode = false) {
 async function ownedShots(env, userId, ids) {
   const list = [...new Set((ids || []).filter((x) => MEDIA_ID_RE.test(String(x))))].slice(0, SCREENSHOT_MAX);
   if (!list.length) return [];
-  const db = contentDb(env);
+  const db = mediaDb(env);
   const marks = list.map(() => '?').join(', ');
   const rows = await db.prepare(`SELECT id FROM media WHERE owner_id = ? AND id IN (${marks})`).bind(userId, ...list).all();
   const okSet = new Set((rows.results || []).map((r) => r.id));
   return list.filter((x) => okSet.has(x));
 }
 
-/** 把截图 id 绑定到插件，解绑不再使用的截图 */
+/** 把截图 id 绑定到插件（媒体元数据在 DB_MEDIA），解绑不再使用的截图 */
 async function syncScreenshots(env, userId, pluginId, ids) {
-  const db = contentDb(env);
+  const db = mediaDb(env);
   if (ids.length) {
     const marks = ids.map(() => '?').join(', ');
     await db
@@ -705,7 +745,7 @@ export async function devList(ctx) {
 
 export async function devCreate(ctx) {
   const { env, request } = ctx;
-  assertSameSite(request, ctx.url);
+  assertSameSite(request, ctx.url, ctx.env);
   const { user } = await requireUser(env, request);
   await rateLimit(env, request, 'dev-submit', 30, 3600);
   const body = await readJson(request, 1_200_000);
@@ -718,16 +758,16 @@ export async function devCreate(ctx) {
   const pluginUid = extractPluginUid(prepared.code, '');
   if (!pluginUid) throw new ApiError(400, '源码中缺少合法的插件 id 字段', 'BAD_PLUGIN_ID');
   const uidTaken = await db
-    .prepare("SELECT slug FROM plugins WHERE plugin_uid = ? AND status != 'rejected' AND shielded = 0 LIMIT 1")
-    .bind(pluginUid)
+    .prepare("SELECT slug FROM plugins WHERE plugin_uid = ? AND status != 'rejected' AND shielded = 0 AND id != ? LIMIT 1")
+    .bind(pluginUid, id)
     .first();
   if (uidTaken) throw new ApiError(409, `插件 id「${pluginUid}」已被其他插件占用，请更换`, 'PLUGIN_ID_TAKEN');
   const shots = await ownedShots(env, user.id, prepared.screenshots);
   const now = Math.floor(Date.now() / 1000);
   await db
     .prepare(
-      `INSERT INTO plugins (id, owner_id, slug, plugin_uid, name, summary, description, category, tags, icon, logo, cover, homepage, repo_url, demo_url, license, min_version, screenshots, version, changelog, code, code_sha256, code_size, scan_report, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+      `INSERT INTO plugins (id, owner_id, slug, plugin_uid, name, summary, description, category, tags, icon, logo, cover, homepage, repo_url, demo_url, license, min_version, screenshots, version, changelog, code, code_sha256, code_size, scan_report, status, unlisted, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
     )
     .bind(
       id,
@@ -766,7 +806,7 @@ export async function devCreate(ctx) {
 
 export async function devUpdate(ctx, id) {
   const { env, request } = ctx;
-  assertSameSite(request, ctx.url);
+  assertSameSite(request, ctx.url, ctx.env);
   const { user } = await requireUser(env, request);
   await rateLimit(env, request, 'dev-submit', 30, 3600);
   const db = contentDb(env);
@@ -797,7 +837,7 @@ export async function devUpdate(ctx, id) {
   const shots = await ownedShots(env, user.id, prepared.screenshots);
   await db
     .prepare(
-      `UPDATE plugins SET plugin_uid = ?, name = ?, summary = ?, description = ?, category = ?, tags = ?, icon = ?, logo = ?, cover = ?, homepage = ?, repo_url = ?, demo_url = ?, license = ?, min_version = ?, screenshots = ?, version = ?, changelog = ?, code = ?, code_sha256 = ?, code_size = ?, scan_report = ?, status = 'pending', reject_reason = NULL, updated_at = ? WHERE id = ?`,
+      `UPDATE plugins SET plugin_uid = ?, name = ?, summary = ?, description = ?, category = ?, tags = ?, icon = ?, logo = ?, cover = ?, homepage = ?, repo_url = ?, demo_url = ?, license = ?, min_version = ?, screenshots = ?, version = ?, changelog = ?, code = ?, code_sha256 = ?, code_size = ?, scan_report = ?, status = 'pending', unlisted = 0, reject_reason = NULL, updated_at = ? WHERE id = ?`,
     )
     .bind(
       pluginUid,
@@ -831,21 +871,89 @@ export async function devUpdate(ctx, id) {
   return ok({ plugin: devPlugin(fresh, true) });
 }
 
+/** 开发者自行下架（保留记录与版本，集市/详情/下载立即隐藏，可重新投稿） */
+export async function devUnpublish(ctx, id) {
+  const { env, request } = ctx;
+  assertSameSite(request, ctx.url, ctx.env);
+  const { user } = await requireUser(env, request);
+  await rateLimit(env, request, 'dev-publish', 60, 3600);
+  const db = contentDb(env);
+  const row = await db.prepare('SELECT * FROM plugins WHERE id = ?').bind(id).first();
+  if (!row) throw new ApiError(404, '插件不存在', 'NOT_FOUND');
+  if (row.owner_id !== user.id) throw new ApiError(403, '无权操作该插件', 'FORBIDDEN');
+  if (row.shielded) throw new ApiError(403, '插件已被管理员屏蔽，请联系管理员处理', 'SHIELDED');
+  if (row.status === 'offline') throw new ApiError(403, '插件已被管理员下架，不能自行重新上架', 'OFFLINE_LOCKED');
+  if (!row.live_version) throw new ApiError(400, '插件尚未上线，无需下架', 'NOT_LIVE');
+  if (row.unlisted) throw new ApiError(400, '插件已经处于下架状态', 'ALREADY_UNLISTED');
+  const now = Math.floor(Date.now() / 1000);
+  await db.prepare('UPDATE plugins SET unlisted = 1, updated_at = ? WHERE id = ?').bind(now, id).run();
+  await clearPluginCache(env, row.slug);
+  await audit(env, request, user.id, 'plugin.unpublish', 'plugin', id, `${row.slug}@${row.live_version || row.version}`);
+  const fresh = await db.prepare('SELECT * FROM plugins WHERE id = ?').bind(id).first();
+  return ok({ plugin: devPlugin(fresh, true) });
+}
+
+/** 开发者重新投稿（驳回 / 自行下架 → 重新进入待审核；管理员下架与屏蔽不可绕过） */
+export async function devResubmit(ctx, id) {
+  const { env, request } = ctx;
+  assertSameSite(request, ctx.url, ctx.env);
+  const { user } = await requireUser(env, request);
+  await rateLimit(env, request, 'dev-submit', 30, 3600);
+  const db = contentDb(env);
+  const row = await db.prepare('SELECT * FROM plugins WHERE id = ?').bind(id).first();
+  if (!row) throw new ApiError(404, '插件不存在', 'NOT_FOUND');
+  if (row.owner_id !== user.id) throw new ApiError(403, '无权操作该插件', 'FORBIDDEN');
+  if (row.shielded) throw new ApiError(403, '插件已被管理员屏蔽，请联系管理员处理', 'SHIELDED');
+  if (row.status === 'offline') throw new ApiError(403, '插件已被管理员下架，不能自行重新投稿', 'OFFLINE_LOCKED');
+  if (row.status === 'pending') throw new ApiError(409, '插件已在审核中，请耐心等待', 'ALREADY_PENDING');
+  if (row.status === 'published' && !row.unlisted) throw new ApiError(400, '插件已在线，无需重新投稿', 'ALREADY_ONLINE');
+  if (!row.code || !row.version) throw new ApiError(400, '插件缺少有效源码', 'NO_CODE');
+  const rescan = scanPluginCode(row.code);
+  if (rescan.critical && rescan.critical.length > 0) {
+    throw new ApiError(422, `重新投稿未通过安全扫描：${rescan.critical.join('；')}`, 'RESCAN_FAILED');
+  }
+  const now = Math.floor(Date.now() / 1000);
+  await db
+    .prepare(
+      "UPDATE plugins SET status = 'pending', unlisted = 0, reject_reason = NULL, scan_report = ?, reviewed_by = NULL, reviewed_at = NULL, updated_at = ? WHERE id = ?",
+    )
+    .bind(JSON.stringify(rescan), now, id)
+    .run();
+  await audit(env, request, user.id, 'plugin.resubmit', 'plugin', id, `${row.slug}@${row.version}`);
+  const fresh = await db.prepare('SELECT * FROM plugins WHERE id = ?').bind(id).first();
+  return ok({ plugin: devPlugin(fresh, true) });
+}
+
 export async function devDelete(ctx, id) {
   const { env, request } = ctx;
-  assertSameSite(request, ctx.url);
+  assertSameSite(request, ctx.url, ctx.env);
   const { user } = await requireUser(env, request);
   const db = contentDb(env);
   const row = await db.prepare('SELECT * FROM plugins WHERE id = ?').bind(id).first();
   if (!row) throw new ApiError(404, '插件不存在', 'NOT_FOUND');
   if (row.owner_id !== user.id) throw new ApiError(403, '无权删除该插件', 'FORBIDDEN');
-  if (row.live_version) throw new ApiError(400, '已上线插件不能删除，请联系管理员下架', 'HAS_LIVE');
-  await db.prepare('DELETE FROM plugin_reviews WHERE plugin_id = ?').bind(id).run();
-  await db.prepare('DELETE FROM plugin_versions WHERE plugin_id = ?').bind(id).run();
-  await db.prepare('UPDATE media SET plugin_id = NULL WHERE plugin_id = ?').bind(id).run();
-  await db.prepare('DELETE FROM plugins WHERE id = ?').bind(id).run();
-  await audit(env, request, user.id, 'plugin.delete', 'plugin', id, row.slug);
-  return ok({ deleted: true });
+  if (row.shielded) throw new ApiError(403, '插件已被管理员屏蔽，不能自行删除，请联系管理员', 'SHIELDED');
+  if (row.status === 'offline') throw new ApiError(403, '插件已被管理员下架，不能自行删除，请联系管理员', 'OFFLINE_LOCKED');
+  if (row.live_version && !row.unlisted) {
+    throw new ApiError(400, '已上线插件请先自行下架，再执行删除', 'HAS_LIVE');
+  }
+  const result = await purgePlugin(env, id);
+  if (!result) throw new ApiError(404, '插件不存在', 'NOT_FOUND');
+  await audit(
+    env,
+    request,
+    user.id,
+    'plugin.delete',
+    'plugin',
+    id,
+    `${row.slug} · 释放 ${result.freedBytes} 字节（版本 ${result.versionsDeleted} 个 / 媒体 ${result.mediaDeleted} 张）`,
+  );
+  return ok({
+    deleted: true,
+    freedBytes: result.freedBytes,
+    mediaDeleted: result.mediaDeleted,
+    versionsDeleted: result.versionsDeleted,
+  });
 }
 
 export { scanPluginCode };

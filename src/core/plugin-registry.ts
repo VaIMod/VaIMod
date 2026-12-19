@@ -869,6 +869,16 @@ function runOnePatch(p: InstalledPlugin, host: PatchHost): void {
     },
     // UI 样式接口：headless 补丁不传挂载点 → confirm 自动退回原生 confirm
     ui: createPluginUI({ toast: (text, kind) => host.toast(text, kind === 'info' ? 'ok' : kind) }),
+    // 补丁为 headless 常驻，不提供标签页跳转；只读变量快照与提示可用
+    api: {
+      openTab: () => false,
+      openPlugin: () => false,
+      listPlugins: () => [],
+      listTabs: () => [],
+      getVariables: () => host.variables(),
+      toast: (text: string, kind: 'ok' | 'err' = 'ok') => host.toast(text, kind),
+    },
+    openPage: () => false,
     // 本地重命名配置（仅显示层）：给插件「按自己的变量字典生成中文名配置」的能力，
     // 但**不提供任何写变量/改变量名的通道** —— 语义上就不可能「新建」。
     alias: {

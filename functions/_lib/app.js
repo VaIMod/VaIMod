@@ -1,5 +1,5 @@
 // Pages Functions API 路由分发（/PM/api/*）
-import { ApiError, fail, json, SECURITY_HEADERS, corsHeadersFor } from './http.js';
+import { ApiError, fail, json, SECURITY_HEADERS, corsHeadersFor, isAdminOrigin, getBearerToken } from './http.js';
 import * as authRoutes from './routes/auth.js';
 import * as pluginRoutes from './routes/plugins.js';
 import * as adminRoutes from './routes/admin.js';
@@ -28,7 +28,17 @@ export async function handleApi(ctx) {
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
 
-  const cors = corsHeadersFor(request);
+  const cors = corsHeadersFor(request, env);
+
+  // 独立管理后台来源（vmacp.pages.dev）：除登录/注册外，所有接口（含 GET 读取）都必须携带 Bearer 令牌，
+  // 不依赖 Cookie，避免跨站携带凭证读取管理数据。
+  if (method !== 'OPTIONS' && isAdminOrigin(request.headers.get('Origin') || '', env)) {
+    const cleanPath = url.pathname.replace(/\/+$/, '');
+    const isLoginPath = /^\/PM\/api\/auth\/(login|register)$/i.test(cleanPath);
+    if (!isLoginPath && !getBearerToken(request)) {
+      return withHeaders(fail(403, '管理后台请求缺少访问令牌', 'TOKEN_REQUIRED'), cors);
+    }
+  }
 
   if (method === 'OPTIONS') {
     if (cors) {
@@ -94,6 +104,9 @@ export async function handleApi(ctx) {
       } else {
         res = fail(404, '接口不存在', 'NOT_FOUND');
       }
+    } else if (seg[0] === 'announcements' && seg.length === 1) {
+      if (method !== 'GET') return methodNotAllowed();
+      res = await pluginRoutes.listAnnouncementsPublic(ctx);
     } else if (seg[0] === 'plugins') {
       if (seg.length === 1) {
         if (method !== 'GET') return methodNotAllowed();
@@ -139,6 +152,12 @@ export async function handleApi(ctx) {
         if (method === 'GET') res = await pluginRoutes.devList(ctx);
         else if (method === 'POST') res = await pluginRoutes.devCreate(ctx);
         else return methodNotAllowed();
+      } else if (seg.length === 4 && seg[3] === 'unpublish') {
+        if (method !== 'POST') return methodNotAllowed();
+        res = await pluginRoutes.devUnpublish(ctx, seg[2]);
+      } else if (seg.length === 4 && seg[3] === 'resubmit') {
+        if (method !== 'POST') return methodNotAllowed();
+        res = await pluginRoutes.devResubmit(ctx, seg[2]);
       } else if (seg.length === 3) {
         if (method === 'PUT') res = await pluginRoutes.devUpdate(ctx, seg[2]);
         else if (method === 'DELETE') res = await pluginRoutes.devDelete(ctx, seg[2]);
@@ -153,6 +172,9 @@ export async function handleApi(ctx) {
       } else if (seg[1] === 'plugins' && seg.length === 2) {
         if (method !== 'GET') return methodNotAllowed();
         res = await adminRoutes.listPlugins(ctx);
+      } else if (seg[1] === 'plugins' && seg.length === 3 && seg[2] === 'batch') {
+        if (method !== 'POST') return methodNotAllowed();
+        res = await adminRoutes.batchPlugins(ctx);
       } else if (seg[1] === 'plugins' && seg.length === 3) {
         if (method === 'GET') res = await adminRoutes.getPlugin(ctx, seg[2]);
         else if (method === 'PATCH' || method === 'PUT') res = await adminRoutes.updatePlugin(ctx, seg[2]);

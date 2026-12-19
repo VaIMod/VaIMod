@@ -1,6 +1,7 @@
 // 会话与鉴权：随机令牌 + SHA-256 摘要存储，D1 持久化 + KV 热缓存，HttpOnly Cookie。
 import { ApiError, getCookie, getBearerToken, serializeCookie } from './http.js';
 import { randomToken, sha256Hex, randomId } from './security.js';
+import { auditDb } from './db.js';
 
 export const SESSION_COOKIE = 'vaimod_pm_session';
 export const SESSION_TTL_SEC = 7 * 24 * 3600;
@@ -254,7 +255,7 @@ export function clientIp(request) {
 export async function audit(env, request, actorId, action, targetType, targetId, detail = '') {
   try {
     const ipHash = (await sha256Hex(clientIp(request))).slice(0, 24);
-    await env.DB.prepare(
+    await auditDb(env).prepare(
       'INSERT INTO audit_logs (actor_id, action, target_type, target_id, detail, ip_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
     )
       .bind(

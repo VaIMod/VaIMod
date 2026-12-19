@@ -28,8 +28,8 @@
     signOutAccount,
     type AccountState,
   } from '../core/account';
-  import type { PluginProjectApi } from '../core/plugins';
-  import { isBuiltinTab, pluginIdOfTab, tabLabel } from '../core/settings';
+  import type { PluginProjectApi, PluginRuntimeApi, InstalledPlugin } from '../core/plugins';
+  import { isBuiltinTab, pluginIdOfTab, pluginPageOfTab, pluginTabId, tabLabel } from '../core/settings';
   import { fly } from 'svelte/transition';
   import type { CloudType } from '../core/ccwdata';
   import { ccwDataStore } from '../core/ccwdata';
@@ -166,13 +166,44 @@
   }
 
   onDestroy(stopDeviceTimer);
+  /** 一个扩展插件对应的全部标签页标识：主标签页 + 每个自定义子页面 */
+  function pluginTabIds(p: InstalledPlugin): string[] {
+    const base = `plug:${p.def.id}`;
+    const out = [base];
+    for (const pg of p.def.pages || []) out.push(`${base}:${pg.id}`);
+    return out;
+  }
+
+  /** 按 Tab 标识取插件（子页面返回替换了 html/css/code/refresh 的等效定义） */
+  function pluginForTab(tabId: string): InstalledPlugin | undefined {
+    const pid = pluginIdOfTab(tabId);
+    if (!pid) return undefined;
+    const base = pluginRegistry.get(pid);
+    if (!base) return undefined;
+    const pageId = pluginPageOfTab(tabId);
+    if (!pageId) return base;
+    const pg = (base.def.pages || []).find((x) => x.id === pageId);
+    if (!pg) return base;
+    return {
+      ...base,
+      def: {
+        ...base.def,
+        name: pg.name || base.def.name,
+        html: pg.html,
+        css: pg.css,
+        code: pg.code,
+        refresh: pg.refresh || '',
+      },
+    };
+  }
+
   // 一次性读取初始设置（组件级普通值，供 activeTab 初始值；避免 $state 初始表达式互相引用）
-  // 传入已安装插件（排除补丁：不注册 Tab）的 Tab 标识：剔除已卸载插件留下的僵尸 Tab、补齐新装插件缺的 Tab
+  // 传入已安装插件（排除补丁：不注册 Tab）的 Tab 标识（含自定义子页面）：剔除僵尸 Tab、补齐新装插件缺的 Tab
   const bootSettings = loadSettingsFor(
     pluginRegistry
       .list()
       .filter((p) => p.def.type !== 'patch')
-      .map((p) => `plug:${p.def.id}`),
+      .flatMap((p) => pluginTabIds(p)),
   );
   // 加载模式（异步/同步）与其它共享设置；设置面板可改，改动经 onSettingsChange 通知子面板
   let settings = $state<Settings>(bootSettings);
@@ -188,7 +219,11 @@
   const pluginNames = $derived.by(() => {
     void plugVer;
     const m: Record<string, string> = {};
-    for (const p of pluginRegistry.list()) m[p.def.id] = p.def.name;
+    for (const p of pluginRegistry.list()) {
+      m[p.def.id] = p.def.name;
+      m[`plug:${p.def.id}`] = p.def.name;
+      for (const pg of p.def.pages || []) m[`plug:${p.def.id}:${pg.id}`] = pg.name || p.def.name;
+    }
     return m;
   });
   const pluginMap = $derived.by(() => {
@@ -244,12 +279,92 @@
   };
   /** Tab 显示名（内置查表 / 插件查插件名） */
   const tabName = (id: TabId): string => tabLabel(id, pluginNames);
-  // 当前激活的插件（activeTab 是 plug:<id> 时命中）
+  // 当前激活的插件（activeTab 为 plug:<id> 或子页面 plug:<id>:<pageId> 时命中）
   const activePlugin = $derived.by(() => {
     const pid = pluginIdOfTab(activeTab);
     if (!pid) return undefined;
     void plugVer;
-    return pluginRegistry.get(pid);
+    return pluginForTab(activeTab);
+  });
+
+  /** 引擎运行时 API：插件 ctx.api 与 window.VaIMod.api 共用（v56） */
+  const runtimeApi: PluginRuntimeApi = {
+    openTab(tabId: string): boolean {
+      const id = String(tabId || '');
+      if (!isBuiltinTab(id) && !/^plug:[a-z0-9][a-z0-9_-]{1,47}(:[a-z0-9][a-z0-9_-]{0,23})?$/.test(id)) return false;
+      const known = new Set<string>(tabEligiblePlugins.flatMap((p) => pluginTabIds(p)));
+      if (!isBuiltinTab(id) && !known.has(id)) return false;
+      const entry = settings.tabs.find((t) => t.id === id);
+      if (!entry || !entry.enabled) return false;
+      showSettings = false;
+      switchTab(id as TabId);
+      return true;
+    },
+    openPlugin(pluginId: string, pageId?: string): boolean {
+      const pid = String(pluginId || '');
+      const target = tabEligiblePlugins.find((p) => p.def.id === pid);
+      if (!target) return false;
+      if (pageId) {
+        if (!(target.def.pages || []).some((pg) => pg.id === pageId)) return false;
+        return this.openTab(pluginTabId(pid, pageId));
+      }
+      return this.openTab(pluginTabId(pid));
+    },
+    listPlugins() {
+      return pluginRegistry.list().map((p) => ({
+        id: p.def.id,
+        name: p.def.name,
+        version: p.def.version,
+        type: p.def.type,
+        enabled: p.enabled,
+        pages: (p.def.pages || []).map((pg) => ({ id: pg.id, name: pg.name })),
+      }));
+    },
+    listTabs() {
+      return visibleTabs.map((t) => ({
+        id: t.id,
+        label: tabName(t.id),
+        active: t.id === activeTab,
+        pluginId: pluginIdOfTab(t.id) || '',
+        pageId: pluginPageOfTab(t.id),
+      }));
+    },
+    getVariables() {
+      return variables.map((v) => ({
+        id: v.id,
+        name: v.name,
+        kind: v.kind,
+        value: v.value,
+        isCloud: v.isCloud,
+        targetId: v.targetId,
+        targetName: v.targetName,
+        isLocked: v.isLocked,
+      }));
+    },
+    toast(text: string, kind: 'ok' | 'err' = 'ok') {
+      showToast(text, kind);
+    },
+  };
+
+  // 暴露给插件代码与用户脚本：window.VaIMod.api / window.VaIModRuntime
+  $effect(() => {
+    try {
+      const w = window as unknown as Record<string, unknown>;
+      const ns = (w.VaIMod && typeof w.VaIMod === 'object' ? w.VaIMod : {}) as Record<string, unknown>;
+      ns.api = runtimeApi;
+      w.VaIMod = ns;
+      w.VaIModRuntime = runtimeApi;
+    } catch {
+      /* ignore */
+    }
+    return () => {
+      try {
+        const w = window as unknown as Record<string, unknown>;
+        if (w.VaIModRuntime === runtimeApi) delete w.VaIModRuntime;
+      } catch {
+        /* ignore */
+      }
+    };
   });
   // ---------- 按 Tab 粒度的 VM 状态门（真实状态，不是假动画） ----------
   // 数据源是作品变量的内置页（变量）在未连接时显示「等待获取vm」；
@@ -1580,7 +1695,7 @@
     // 过一遍 normalizeSettings（带已安装插件标记）：剔除已卸载插件的僵尸 Tab、
     // 补齐新装插件缺的 Tab —— 但「此处」的改动来自用户操作，不能反过来
     // 把用户刚关掉的插件 Tab 又自动打开，因此仅做僵尸剔除 + 内置补齐。
-    const known = tabEligiblePlugins.map((p) => `plug:${p.def.id}`);
+    const known = tabEligiblePlugins.flatMap((p) => pluginTabIds(p));
     const knownSet = new Set(known);
     const cleaned = next.tabs.filter(
       (t) => !pluginIdOfTab(t.id) || knownSet.has(t.id),
@@ -1603,17 +1718,18 @@
   $effect(() => {
     void plugVer;
     const list = tabEligiblePlugins;
-    const knownSet = new Set(list.map((p) => `plug:${p.def.id}`));
-    const enabledMap = new Map(list.map((p) => [`plug:${p.def.id}`, p.enabled] as const));
+    const knownSet = new Set(list.flatMap((p) => pluginTabIds(p)));
+    const enabledMap = new Map<string, boolean>();
+    for (const p of list) for (const id of pluginTabIds(p)) enabledMap.set(id, p.enabled);
     const cur = settings.tabs;
     const hasZombie = cur.some((t) => pluginIdOfTab(t.id) && !knownSet.has(t.id));
     const missing = list
-      .map((p) => `plug:${p.def.id}`)
+      .flatMap((p) => pluginTabIds(p))
       .filter((id) => !cur.some((t) => t.id === id));
     const misaligned = cur.some((t) => {
       const pid = pluginIdOfTab(t.id);
       if (!pid) return false;
-      const en = enabledMap.get(`plug:${pid}`);
+      const en = enabledMap.get(t.id);
       return en !== undefined && en !== t.enabled;
     });
     if (!hasZombie && missing.length === 0 && !misaligned) return;
@@ -1621,7 +1737,7 @@
       .filter((t) => !pluginIdOfTab(t.id) || knownSet.has(t.id))
       .map((t) => {
         const pid = pluginIdOfTab(t.id);
-        const en = pid ? enabledMap.get(`plug:${pid}`) : undefined;
+        const en = pid ? enabledMap.get(t.id) : undefined;
         return en === undefined ? t : { ...t, enabled: en };
       });
     for (const id of missing) kept.push({ id: id as TabId, enabled: true });
@@ -2142,8 +2258,8 @@
               {#if activePlugin}
                 <!-- 键只含插件 id：其它插件的注册表事件（安装/启停）不重建本页；
                      同 id 升级时 registry.get 返回新对象 → plugin prop 替换 → 组件内部 effect 重建 -->
-                {#key activePlugin.def.id}
-                  <PluginTab bind:this={pluginTabRef} plugin={activePlugin} {variables} {projectApi} {waitVm} {bridge} defer={settings.loadMode !== 'sync'} onToast={showToast} onWrite={writeById} />
+                {#key activeTab}
+                  <PluginTab bind:this={pluginTabRef} plugin={activePlugin} {variables} {projectApi} {waitVm} {bridge} {runtimeApi} defer={settings.loadMode !== 'sync'} onToast={showToast} onWrite={writeById} />
                 {/key}
               {:else if !isBuiltinTab(activeTab)}
                 <p class="svp-empty">该插件已卸载或未启用。</p>
@@ -2156,7 +2272,7 @@
       </div>
       {#if authed}
       {#each headlessPlugins as hp (hp.def.id)}
-        <PluginTab plugin={hp} {variables} {projectApi} {waitVm} {bridge} headless onToast={showToast} onWrite={writeById} />
+        <PluginTab plugin={hp} {variables} {projectApi} {waitVm} {bridge} {runtimeApi} headless onToast={showToast} onWrite={writeById} />
       {/each}
       {/if}
       <button class="svp-resize-handle" onmousedown={startResize} aria-label="拖拽调整面板大小"></button>
