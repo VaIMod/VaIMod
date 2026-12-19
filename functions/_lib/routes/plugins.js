@@ -167,6 +167,22 @@ export async function listBannersPublic(ctx) {
 
 // ---------------- 公开：插件列表 / 详情 / 下载 / 公开资料 ----------------
 
+/** 按用户名 / 昵称模糊匹配作者（主库），返回用户 id 列表（用于插件列表的作者搜索） */
+async function searchAuthorIds(env, q, limit = 50) {
+  try {
+    const like = `%${escapeLike(q)}%`;
+    const rows = await mainDb(env)
+      .prepare(
+        "SELECT id FROM users WHERE username LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\' LIMIT ?",
+      )
+      .bind(like, like, limit)
+      .all();
+    return (rows.results || []).map((r) => r.id).filter((x) => typeof x === 'string' && x);
+  } catch {
+    return [];
+  }
+}
+
 export async function listPlugins(ctx) {
   const { env, request, url } = ctx;
   await rateLimit(env, request, 'public-list', 120, 60);
@@ -181,10 +197,22 @@ export async function listPlugins(ctx) {
   const binds = [];
   if (q) {
     const like = `%${escapeLike(q)}%`;
-    where.push(
-      "(p.name LIKE ? ESCAPE '\\' OR p.summary LIKE ? ESCAPE '\\' OR p.tags LIKE ? ESCAPE '\\' OR p.category LIKE ? ESCAPE '\\')",
-    );
-    binds.push(like, like, like, like);
+    // 跨库不能 JOIN：插件在 DB_CONTENT、用户在 DB（主库），
+    // 因此先把匹配到的作者 id 查出来，再用 owner_id IN (...) 并入条件。
+    const authorIds = await searchAuthorIds(env, q);
+    const parts = [
+      "p.name LIKE ? ESCAPE '\\'",
+      "p.summary LIKE ? ESCAPE '\\'",
+      "p.tags LIKE ? ESCAPE '\\'",
+      "p.category LIKE ? ESCAPE '\\'",
+    ];
+    const qBinds = [like, like, like, like];
+    if (authorIds.length) {
+      parts.push(`p.owner_id IN (${authorIds.map(() => '?').join(', ')})`);
+      qBinds.push(...authorIds);
+    }
+    where.push(`(${parts.join(' OR ')})`);
+    binds.push(...qBinds);
   }
   if (category && CATEGORIES.includes(category)) {
     where.push('p.category = ?');
