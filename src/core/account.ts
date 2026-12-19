@@ -1,3 +1,11 @@
+export interface AccountMedal {
+  id: string;
+  name: string;
+  description?: string;
+  color?: string;
+  glyph?: string;
+}
+
 export interface AccountUser {
   id: string;
   username: string;
@@ -7,6 +15,7 @@ export interface AccountUser {
   role: string;
   createdAt?: number;
   lastLoginAt?: number | null;
+  medals?: AccountMedal[];
 }
 
 export type AccountStatus = 'anonymous' | 'checking' | 'authenticated' | 'error';

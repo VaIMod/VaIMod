@@ -3437,3 +3437,103 @@
   color: #f0b35c;
   background: rgba(240, 179, 92, 0.14);
 }
+
+.svp-account-medals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.svp-account-medal {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 19px;
+  padding: 0 7px 0 3px;
+  border-radius: 999px;
+  border: 1px solid rgba(77, 163, 255, 0.36);
+  background: rgba(77, 163, 255, 0.12);
+  color: #9fd0ff;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.svp-account-medal-ic {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(77, 163, 255, 0.55);
+  color: #fff;
+  font-size: 8.5px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.svp-account-medal-ic svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.svp-account-medal[data-color="green"] {
+  color: #8ee6a8;
+  border-color: rgba(63, 185, 80, 0.36);
+  background: rgba(63, 185, 80, 0.12);
+}
+.svp-account-medal[data-color="green"] .svp-account-medal-ic {
+  background: rgba(46, 160, 67, 0.65);
+}
+.svp-account-medal[data-color="amber"] {
+  color: #f0c36a;
+  border-color: rgba(210, 153, 34, 0.42);
+  background: rgba(210, 153, 34, 0.14);
+}
+.svp-account-medal[data-color="amber"] .svp-account-medal-ic {
+  background: rgba(187, 128, 9, 0.72);
+}
+.svp-account-medal[data-color="red"] {
+  color: #ff9b96;
+  border-color: rgba(248, 81, 73, 0.38);
+  background: rgba(248, 81, 73, 0.12);
+}
+.svp-account-medal[data-color="red"] .svp-account-medal-ic {
+  background: rgba(218, 54, 51, 0.7);
+}
+.svp-account-medal[data-color="purple"] {
+  color: #d2a8ff;
+  border-color: rgba(163, 113, 247, 0.4);
+  background: rgba(163, 113, 247, 0.14);
+}
+.svp-account-medal[data-color="purple"] .svp-account-medal-ic {
+  background: rgba(137, 87, 229, 0.72);
+}
+.svp-account-medal[data-color="cyan"] {
+  color: #7ee3f2;
+  border-color: rgba(6, 182, 212, 0.4);
+  background: rgba(6, 182, 212, 0.12);
+}
+.svp-account-medal[data-color="cyan"] .svp-account-medal-ic {
+  background: rgba(8, 145, 178, 0.72);
+}
+.svp-account-medal[data-color="pink"] {
+  color: #ffa6d2;
+  border-color: rgba(236, 72, 153, 0.4);
+  background: rgba(236, 72, 153, 0.12);
+}
+.svp-account-medal[data-color="pink"] .svp-account-medal-ic {
+  background: rgba(219, 39, 119, 0.72);
+}
+.svp-account-medal[data-color="slate"] {
+  color: #c9d1d9;
+  border-color: rgba(110, 118, 129, 0.45);
+  background: rgba(110, 118, 129, 0.16);
+}
+.svp-account-medal[data-color="slate"] .svp-account-medal-ic {
+  background: rgba(110, 118, 129, 0.72);
+}

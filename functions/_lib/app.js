@@ -34,16 +34,7 @@ export async function handleApi(ctx) {
     if (cors) {
       return new Response(null, { status: 204, headers: { ...cors, ...SECURITY_HEADERS } });
     }
-    return new Response(null, {
-      status: 204,
-      headers: {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type',
-        'Access-Control-Max-Age': '600',
-        ...SECURITY_HEADERS,
-      },
-    });
+    return new Response(null, { status: 204, headers: { ...SECURITY_HEADERS } });
   }
 
   try {
@@ -85,6 +76,12 @@ export async function handleApi(ctx) {
       } else if (seg[1] === 'password' && seg.length === 2) {
         if (method !== 'POST') return methodNotAllowed();
         res = await authRoutes.changePassword(ctx);
+      } else if (seg[1] === 'sessions' && seg.length === 2) {
+        if (method !== 'GET') return methodNotAllowed();
+        res = await authRoutes.listSessions(ctx);
+      } else if (seg[1] === 'sessions' && seg[2] === 'revoke' && seg.length === 3) {
+        if (method !== 'POST') return methodNotAllowed();
+        res = await authRoutes.revokeSessions(ctx);
       } else if (seg[1] === 'device' && seg[2] === 'code' && seg.length === 3) {
         if (method !== 'POST') return methodNotAllowed();
         res = await authRoutes.deviceCode(ctx);
@@ -110,6 +107,9 @@ export async function handleApi(ctx) {
       } else {
         res = fail(404, '接口不存在', 'NOT_FOUND');
       }
+    } else if (seg[0] === 'profile' && seg.length === 2) {
+      if (method !== 'GET') return methodNotAllowed();
+      res = await pluginRoutes.publicProfile(ctx, seg[1]);
     } else if (seg[0] === 'dev' && seg[1] === 'plugins') {
       if (seg.length === 2) {
         if (method === 'GET') res = await pluginRoutes.devList(ctx);
@@ -144,6 +144,17 @@ export async function handleApi(ctx) {
       } else if (seg[1] === 'users' && seg.length === 4 && seg[3] === 'ban') {
         if (method !== 'POST') return methodNotAllowed();
         res = await adminRoutes.banUser(ctx, seg[2]);
+      } else if (seg[1] === 'users' && seg.length === 4 && seg[3] === 'medals') {
+        if (method !== 'POST') return methodNotAllowed();
+        res = await adminRoutes.setUserMedals(ctx, seg[2]);
+      } else if (seg[1] === 'medals' && seg.length === 2) {
+        if (method === 'GET') res = await adminRoutes.listMedals(ctx);
+        else if (method === 'POST') res = await adminRoutes.createMedal(ctx);
+        else return methodNotAllowed();
+      } else if (seg[1] === 'medals' && seg.length === 3) {
+        if (method === 'PATCH' || method === 'PUT') res = await adminRoutes.updateMedal(ctx, seg[2]);
+        else if (method === 'DELETE') res = await adminRoutes.deleteMedal(ctx, seg[2]);
+        else return methodNotAllowed();
       } else if (seg[1] === 'audit' && seg.length === 2) {
         if (method !== 'GET') return methodNotAllowed();
         res = await adminRoutes.listAudit(ctx);
@@ -156,7 +167,7 @@ export async function handleApi(ctx) {
     return withHeaders(res, cors);
   } catch (err) {
     if (err instanceof ApiError) {
-      return withHeaders(fail(err.status, err.message, err.code), cors);
+      return withHeaders(fail(err.status, err.message, err.code, err.details), cors);
     }
     console.error('[vaimod-pm] unhandled', err);
     return withHeaders(fail(500, '服务器内部错误，请稍后再试', 'INTERNAL'), cors);

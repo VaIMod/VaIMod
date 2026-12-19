@@ -245,3 +245,17 @@ ext-antitamper.ts 10 种反制方法落地（方法 5 别名 opcode 共用 bucke
 - **默认标签页**：`TABS_SCHEMA_VER = 4`，默认仅启用 `vars` + `ccw`；旧设置迁移一次性关闭 `market`。
 - **去注释 / 去 Emoji**：`public/*.html`、`404.html`、`public/PM/**`、`public/assets/*` 清空 HTML/CSS/JS 注释；插件图标不再接受 Emoji（1–2 个中文/字母/数字），前端回退内联 SVG 或首字。
 - **构建/验证**：`npm run check` 0 错 0 警；`v53` 构建通过；本地 wrangler pages dev 实测设备授权全链路（code → register/login → approve → token → me → logout → me=null）、`/PM/AC` 未登录 302、管理员 200、390px 无横向溢出。
+
+---
+
+## 11. v54：安全加固 + 封禁原因 + 角色矩阵 + 勋章体系 + 头像修复 + 后台改版（2026-12-19）
+
+- **安全加固**：`assertSameSite` 强制要求同源 `Origin`（缺失即 `BAD_ORIGIN`），`Sec-Fetch-Site` 非 `same-origin` 拒绝；未知来源 OPTIONS 不再回显 `Access-Control-Allow-Origin: *`；`sessions` 新增 `client('web'|'device')/device_name/last_seen_at`，`requireUser(..., {web:true})` 对设备 Bearer 调用管理写接口返回 403 `WEB_SESSION_ONLY`；所有管理写操作强制 web 会话 + 独立 `rateLimit` 桶；`/auth/me` 匿名改为 401 `UNAUTHENTICATED`（成功返回 `{user, client}`）；插件扫描器新增 `decodeEscapes` 双源扫描（`\x`/`\u` 解码后再匹配），新增 `document.createElement('script')`、`['constructor']`、`Reflect.construct`、`window['eval']` 等 CRITICAL 与 `String.fromCharCode`/`new Image`/`location=` 等 WARN，复审通过时用复审报告覆写 `scan_report`。错误体支持 `details`（`ApiError(status,message,code,details)`、`fail(...,details)`）。
+- **会话管理**：`GET /auth/sessions`、`POST /auth/sessions/revoke`（`one|others|all`，撤销当前会话返回 `signedOut:true`）；`/PM/` 账号资料卡新增「登录设备」列表（当前会话标记、单个下线、退出其他设备），`deviceApprove` 以 `client:'device'` 建会话。
+- **封禁原因**：封禁账号登录返回 403 `BANNED` 且 `details.reason`，登录框红框显示「账号已被封禁：<原因>」，并写 `auth.login_banned` 审计；登录先判封禁再清失败计数。
+- **角色矩阵**：`setUserRole` 放宽到 `super_admin` 起步，由 `security_admin` 决定上限——`security_admin` 可授予 developer/admin/super_admin（不可改自己、不可改 security_admin）；`super_admin` 只能授予 developer/admin、不可动 `super_admin` 目标；`admin` 不可改角色。`banUser` 仍 `super_admin`，仅 `security_admin` 可封 `super_admin`。
+- **勋章体系**：新增 `medals`（名称唯一、说明、颜色 8 色、字形 1–2 字、排序）+ `user_medals` 表（`database/migrations/003_medals_sessions.sql`）；`functions/_lib/medals.js`（校验/查询/附带）；接口 `GET/POST /admin/medals`、`PATCH/PUT/DELETE /admin/medals/:id`（super_admin + web）、`POST /admin/users/:id/medals`（admin + web，`action: grant|revoke`）；`/auth/me`、登录、资料更新、用户列表均附带 `medals`；公开资料 `GET /PM/api/profile/:username` 返回用户信息 + 勋章 + 已上线插件；`common.js` 提供 `medalNode/medalsRow/initialsOf`，`/PM/` 资料卡、公开资料弹窗、审核台用户列表/详情、userscript 设置页账号卡片均展示勋章。
+- **头像 bug 修复**：根因为旧 `market.js` 直接把原图 DataURL 塞进 `pendingAvatar`（超限/被拒）且残留 `profileAvatar` 字段。现 `renderProfile()` 用 canvas 居中裁剪 256×256 输出 ≤200KB 的 WebP/JPEG（复用 `prepareImage`），保存后以 `data.user.avatar` 重渲染；无头像时明确 `pm-avatar-empty` 首字占位。
+- **审核台改版（参考 XinBlog）**：`/PM/AC/` 重写为侧边栏 + 顶栏 + 卡片式内容区（哈希路由 `#dashboard/#plugins/#users/#medals/#audit`），新增 `public/PM/assets/admin.css`、重写 `admin.js`/`AC/index.html`；概览含 7 项统计、近 14 天注册/投稿趋势、最近操作、待审核快查；用户管理对话框内分角色/封禁/勋章三块按 `ROLE_RANK` 控制按钮显隐；勋章管理含颜色/字形/排序可视化选择；侧边栏可折叠（`localStorage` 记忆）、≤900px 变抽屉；审计日志支持按 kind（plugin/user/medal/auth）筛选。
+- **验证**：`npm run check` 0 错 0 警；`SCRIPT_VERSION=v54` 构建通过；本地 e2e 52/52（鉴权、角色矩阵、封禁原因、勋章、设备会话 web-only、资料头像、审核台 ACL/overview/audit 过滤）；`probe:tostring` 26/26、`verify:artifact` 23/23；无头 Edge 桌面 1440 + 移动 390 截图核对 `/PM/` 与 `/PM/AC/` 各页（无横向溢出、无错位）。
+- **部署注意**：线上 D1 必须先执行 `003_medals_sessions.sql`（`sessions` 新列缺失会导致登录 INSERT 失败），再推送触发部署。

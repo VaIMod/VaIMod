@@ -48,4 +48,5 @@ Thumbs.db
 .wrangler
 .tmp-functions-out
 .tmp-wrangler*
+.tmp/
 /.tmp-shots/

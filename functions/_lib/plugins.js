@@ -25,6 +25,10 @@ const CRITICAL_PATTERNS = [
   [/__proto__/, '访问或修改 __proto__（原型污染风险）'],
   [/\bwindow\s*\.\s*open\s*\(/, '打开新窗口'],
   [/\b(?:top|parent|opener)\s*\.\s*(?:location|eval|document|fetch)/, '访问顶层窗口对象'],
+  [/\bdocument\s*\.\s*createElement\s*\(\s*['"`](?:script|iframe|object|embed)['"`]/, '创建可执行脚本 / 内嵌框架元素'],
+  [/\[\s*['"`]constructor['"`]\s*\]/, '以字符串下标访问 constructor（沙箱逃逸风险）'],
+  [/\bReflect\s*\.\s*(?:construct|apply)\s*\(/, '使用 Reflect.construct / apply 间接执行代码'],
+  [/\b(?:window|globalThis|self)\s*\[\s*['"`](?:eval|Function|fetch|XMLHttpRequest|location|document)['"`]\s*\]/, '以字符串下标访问全局敏感对象'],
 ];
 
 const WARN_PATTERNS = [
@@ -39,8 +43,26 @@ const WARN_PATTERNS = [
   [/\b(?:navigator|document|window)\s*\.\s*(?:clipboard|location|history)\b/, '访问浏览器导航 / 剪贴板 / 历史记录 API'],
   [/\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b/, '直接写入 HTML（可能引入 XSS）'],
   [/\bpostMessage\s*\(/, '使用 postMessage 跨窗口通信'],
+  [/\bnew\s+Image\s*\(/, '创建 Image 对象（可能用于外发数据）'],
+  [/\bString\s*\.\s*fromCharCode\s*\(/, '使用 String.fromCharCode 拼接字符串（可能用于混淆）'],
+  [/\b(?:window|document|globalThis)\s*\.\s*location\s*=(?!=)/, '直接修改页面跳转地址'],
+  [/\b(?:window|globalThis|self)\s*\[\s*['"`]/, '以字符串下标动态访问全局对象'],
+  [/\bObject\s*\.\s*(?:getPrototypeOf|setPrototypeOf)\b/, '操作对象原型链'],
   [/https?:\/\//, '包含外部 URL（请人工核对目标域名）'],
 ];
+
+function decodeEscapes(code) {
+  return code
+    .replace(/\\x([0-9a-fA-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/\\u\{([0-9a-fA-F]{1,6})\}/g, (m, h) => {
+      try {
+        return String.fromCodePoint(parseInt(h, 16));
+      } catch {
+        return m;
+      }
+    })
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+}
 
 function countMatches(code, re) {
   const m = code.match(re);
@@ -49,17 +71,27 @@ function countMatches(code, re) {
 
 /** 静态扫描：CRITICAL 直接拒绝提交，WARN 记录在审核报告里供管理员人工判断 */
 export function scanPluginCode(code) {
-  const critical = [];
-  const warnings = [];
-  for (const [re, msg] of CRITICAL_PATTERNS) {
-    if (re.test(code)) critical.push(msg);
+  const raw = String(code || '');
+  const decoded = decodeEscapes(raw);
+  const sources = decoded !== raw ? [raw, decoded] : [raw];
+  const criticalSet = new Set();
+  const warnSet = new Set();
+  for (const src of sources) {
+    for (const [re, msg] of CRITICAL_PATTERNS) {
+      if (re.test(src)) criticalSet.add(msg);
+    }
+    for (const [re, msg] of WARN_PATTERNS) {
+      if (re.test(src)) warnSet.add(msg);
+    }
   }
-  for (const [re, msg] of WARN_PATTERNS) {
-    if (re.test(code)) warnings.push(msg);
-  }
+  const critical = [...criticalSet];
+  const warnings = [...warnSet];
   // 大段十六进制 / Unicode 转义通常用于隐藏真实调用
-  if (countMatches(code, /\\x[0-9a-fA-F]{2}/g) > 24) warnings.push('包含大量 \\x 十六进制转义（可能经过混淆）');
-  if (countMatches(code, /\\u[0-9a-fA-F]{4}/g) > 24) warnings.push('包含大量 \\u Unicode 转义（可能经过混淆）');
+  if (countMatches(raw, /\\x[0-9a-fA-F]{2}/g) > 24) warnings.push('包含大量 \\x 十六进制转义（可能经过混淆）');
+  if (countMatches(raw, /\\u[0-9a-fA-F]{4}/g) > 24) warnings.push('包含大量 \\u Unicode 转义（可能经过混淆）');
+  if (decoded !== raw) {
+    warnings.push('源码包含 \\x / \\u 转义序列（已按解码后的内容复核）');
+  }
   const level = critical.length > 0 ? 'blocked' : warnings.length > 0 ? 'review' : 'clean';
   return { critical, warnings, level, scannedAt: Math.floor(Date.now() / 1000) };
 }
@@ -182,6 +214,7 @@ export function publicPlugin(row, origin, includeDetail = false) {
     summary: row.summary,
     version: row.live_version,
     author: row.owner_name || row.owner_username || 'unknown',
+    authorUsername: row.owner_username || '',
     category: row.category,
     tags: parseTags(row.tags),
     icon: row.icon || '',

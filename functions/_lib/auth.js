@@ -44,7 +44,38 @@ export function clearSessionCookie(request) {
   return sessionCookie(request, '', 0);
 }
 
-export async function createSession(env, request, user) {
+export function describeClient(request) {
+  const ua = request.headers.get('User-Agent') || '';
+  const browser = /Edg\//.test(ua)
+    ? 'Edge'
+    : /OPR\//.test(ua)
+      ? 'Opera'
+      : /Firefox\//.test(ua)
+        ? 'Firefox'
+        : /Chrome\//.test(ua)
+          ? 'Chrome'
+          : /Safari\//.test(ua)
+            ? 'Safari'
+            : '浏览器';
+  const os = /Windows/.test(ua)
+    ? 'Windows'
+    : /Android/.test(ua)
+      ? 'Android'
+      : /iPhone|iPad|iPod/.test(ua)
+        ? 'iOS'
+        : /Mac OS X/.test(ua)
+          ? 'macOS'
+          : /Linux/.test(ua)
+            ? 'Linux'
+            : '';
+  return os ? `${browser} · ${os}` : browser;
+}
+
+export async function createSession(env, request, user, opts = {}) {
+  const client = opts.client === 'device' ? 'device' : 'web';
+  const deviceName = String(
+    opts.deviceName || (client === 'device' ? 'VaIMod 客户端' : describeClient(request)),
+  ).slice(0, 60);
   const token = randomToken(32);
   const tokenHash = await sha256Hex(token);
   const now = Math.floor(Date.now() / 1000);
@@ -52,20 +83,20 @@ export async function createSession(env, request, user) {
   const ipHash = (await sha256Hex(clientIp(request))).slice(0, 24);
   const uaHash = (await sha256Hex(request.headers.get('User-Agent') || '')).slice(0, 24);
   await env.DB.prepare(
-    'INSERT INTO sessions (token_hash, user_id, created_at, expires_at, ip_hash, ua_hash) VALUES (?, ?, ?, ?, ?, ?)',
+    'INSERT INTO sessions (token_hash, user_id, created_at, expires_at, ip_hash, ua_hash, client, device_name, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
   )
-    .bind(tokenHash, user.id, now, exp, ipHash, uaHash)
+    .bind(tokenHash, user.id, now, exp, ipHash, uaHash, client, deviceName, now)
     .run();
   try {
     await env.KV.put(
       `pm:sess:${tokenHash}`,
-      JSON.stringify({ uid: user.id, role: user.role, exp }),
+      JSON.stringify({ uid: user.id, role: user.role, exp, client }),
       { expirationTtl: SESSION_TTL_SEC + 60 },
     );
   } catch {
     /* KV 故障回退 D1 查询 */
   }
-  return { token, tokenHash, exp };
+  return { token, tokenHash, exp, client, deviceName };
 }
 
 export async function destroySession(env, request) {
@@ -149,10 +180,12 @@ export async function getAuth(env, request) {
   const tokenHash = await sha256Hex(token);
   const now = Math.floor(Date.now() / 1000);
   let uid = '';
+  let client = 'web';
   try {
     const cached = await env.KV.get(`pm:sess:${tokenHash}`, 'json');
     if (cached && cached.uid && Number(cached.exp) > now) {
       uid = cached.uid;
+      client = cached.client === 'device' ? 'device' : 'web';
     } else if (cached) {
       try {
         await env.KV.delete(`pm:sess:${tokenHash}`);
@@ -166,7 +199,7 @@ export async function getAuth(env, request) {
   if (!uid) {
     let row;
     try {
-      row = await env.DB.prepare('SELECT user_id, expires_at FROM sessions WHERE token_hash = ?')
+      row = await env.DB.prepare('SELECT user_id, expires_at, client FROM sessions WHERE token_hash = ?')
         .bind(tokenHash)
         .first();
     } catch {
@@ -183,10 +216,11 @@ export async function getAuth(env, request) {
       return null;
     }
     uid = row.user_id;
+    client = row.client === 'device' ? 'device' : 'web';
     try {
       await env.KV.put(
         `pm:sess:${tokenHash}`,
-        JSON.stringify({ uid, exp: row.expires_at }),
+        JSON.stringify({ uid, exp: row.expires_at, client }),
         { expirationTtl: Math.max(60, Number(row.expires_at) - now) },
       );
     } catch {
@@ -195,14 +229,17 @@ export async function getAuth(env, request) {
   }
   const user = await loadUser(env, uid);
   if (!user || Number(user.banned) === 1) return null;
-  return { user, tokenHash };
+  return { user, tokenHash, client };
 }
 
-export async function requireUser(env, request, minRole = 'developer') {
+export async function requireUser(env, request, minRole = 'developer', opts = {}) {
   const auth = await getAuth(env, request);
   if (!auth) throw new ApiError(401, '请先登录', 'UNAUTHENTICATED');
   const rank = ROLE_RANK[auth.user.role] || 0;
   if (rank < ROLE_RANK[minRole]) throw new ApiError(403, '权限不足', 'FORBIDDEN');
+  if (opts.web && auth.client !== 'web') {
+    throw new ApiError(403, '该操作仅限网页端登录会话执行', 'WEB_SESSION_ONLY');
+  }
   return auth;
 }
 

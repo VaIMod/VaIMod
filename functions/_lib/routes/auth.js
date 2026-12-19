@@ -1,5 +1,5 @@
 // 认证与账号路由：注册 / 登录 / 登出 / 当前用户 / 资料 / 改密
-import { ApiError, json, ok, readJson, assertSameSite, assertUserScript } from '../http.js';
+import { ApiError, json, ok, readJson, assertSameSite, assertUserScript, cleanString } from '../http.js';
 import {
   validateUsername,
   validateEmail,
@@ -26,6 +26,7 @@ import {
   publicUser,
   audit,
 } from '../auth.js';
+import { attachMedals } from '../medals.js';
 
 const DUMMY_HASH =
   'pbkdf2_sha256$60000$00000000000000000000000000000000$' + '00'.repeat(32);
@@ -136,7 +137,14 @@ export async function login(ctx) {
     throw new ApiError(401, '账号或密码错误', 'INVALID_CREDENTIALS');
   }
   if (Number(row.banned) === 1) {
-    throw new ApiError(403, '账号已被封禁，如有疑问请联系管理员', 'BANNED');
+    const reason = String(row.ban_reason || '').trim();
+    await audit(env, request, row.id, 'auth.login_banned', 'user', row.id, '');
+    throw new ApiError(
+      403,
+      reason ? `账号已被封禁：${reason}` : '账号已被封禁，如有疑问请联系管理员',
+      'BANNED',
+      { reason: reason || '' },
+    );
   }
   try {
     await env.KV.delete(failKey);
@@ -154,8 +162,9 @@ export async function login(ctx) {
     /* ignore */
   }
   await audit(env, request, row.id, 'auth.login', 'user', row.id, '');
+  const outUser = await attachMedals(env, publicUser({ ...row, last_login_at: now }));
   return json(
-    { ok: true, user: publicUser({ ...row, last_login_at: now }) },
+    { ok: true, user: outUser },
     200,
     { 'Set-Cookie': sessionCookie(request, sess.token) },
   );
@@ -174,7 +183,92 @@ export async function logout(ctx) {
 
 export async function me(ctx) {
   const auth = await getAuth(ctx.env, ctx.request);
-  return ok({ user: auth ? publicUser(auth.user) : null });
+  if (!auth) {
+    return json({ ok: false, error: '未登录', code: 'UNAUTHENTICATED', user: null }, 401);
+  }
+  return ok({ user: await attachMedals(ctx.env, publicUser(auth.user)), client: auth.client });
+}
+
+export async function listSessions(ctx) {
+  const { env, request } = ctx;
+  const { user, tokenHash } = await requireUser(env, request);
+  const now = Math.floor(Date.now() / 1000);
+  const rows = await env.DB.prepare(
+    `SELECT token_hash, created_at, expires_at, client, device_name, last_seen_at
+     FROM sessions WHERE user_id = ? AND expires_at > ?
+     ORDER BY created_at DESC LIMIT 50`,
+  )
+    .bind(user.id, now)
+    .all();
+  const items = (rows.results || []).map((r) => ({
+    id: String(r.token_hash).slice(0, 16),
+    client: r.client === 'device' ? 'device' : 'web',
+    deviceName: r.device_name || (r.client === 'device' ? 'VaIMod 客户端' : '浏览器'),
+    createdAt: r.created_at,
+    lastSeenAt: r.last_seen_at || r.created_at,
+    expiresAt: r.expires_at,
+    current: r.token_hash === tokenHash,
+  }));
+  return ok({ items });
+}
+
+export async function revokeSessions(ctx) {
+  const { env, request } = ctx;
+  assertSameSite(request, ctx.url);
+  const { user, tokenHash } = await requireUser(env, request);
+  await rateLimit(env, request, 'sessions-revoke', 40, 3600);
+  const body = await readJson(request, 2000);
+  const mode = String(body.mode || (body.id ? 'one' : ''));
+  let targets = [];
+  if (mode === 'others' || mode === 'all') {
+    const rows =
+      mode === 'all'
+        ? await env.DB.prepare('SELECT token_hash FROM sessions WHERE user_id = ?').bind(user.id).all()
+        : await env.DB.prepare('SELECT token_hash FROM sessions WHERE user_id = ? AND token_hash != ?')
+            .bind(user.id, tokenHash)
+            .all();
+    targets = (rows.results || []).map((r) => r.token_hash);
+  } else if (mode === 'one') {
+    const id = cleanString(String(body.id ?? ''), 32).toLowerCase();
+    if (!/^[0-9a-f]{8,64}$/.test(id)) throw new ApiError(400, '会话标识不正确', 'BAD_SESSION');
+    const rows = await env.DB.prepare('SELECT token_hash FROM sessions WHERE user_id = ?')
+      .bind(user.id)
+      .all();
+    targets = (rows.results || []).map((r) => r.token_hash).filter((h) => h.startsWith(id));
+  } else {
+    throw new ApiError(400, '缺少会话标识', 'BAD_SESSION');
+  }
+  let removed = 0;
+  for (const hash of targets) {
+    try {
+      await env.KV.delete(`pm:sess:${hash}`);
+    } catch {
+      /* ignore */
+    }
+    try {
+      const res = await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ? AND user_id = ?')
+        .bind(hash, user.id)
+        .run();
+      removed += Number((res.meta && res.meta.changes) || 0);
+    } catch {
+      /* ignore */
+    }
+  }
+  await audit(
+    env,
+    request,
+    user.id,
+    mode === 'one' ? 'auth.session_revoke' : 'auth.sessions_revoke',
+    'user',
+    user.id,
+    `mode=${mode} count=${removed}`,
+  );
+  const signedOut = targets.includes(tokenHash);
+  return json(
+    { ok: true, removed, signedOut },
+    200,
+    signedOut ? { 'Set-Cookie': clearSessionCookie(request) } : {},
+  );
 }
 
 export async function updateProfile(ctx) {
@@ -212,7 +306,7 @@ export async function updateProfile(ctx) {
   }
   const fresh = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first();
   await audit(env, request, user.id, 'auth.profile_update', 'user', user.id, sets.join(','));
-  return ok({ user: publicUser(fresh) });
+  return ok({ user: await attachMedals(env, publicUser(fresh)) });
 }
 
 export async function changePassword(ctx) {
@@ -336,11 +430,12 @@ export async function deviceApprove(ctx) {
     await audit(env, request, user.id, 'auth.device_deny', 'user', user.id, code);
     return ok({ status: 'denied' });
   }
-  const sess = await createSession(env, request, user);
+  const sess = await createSession(env, request, user, { client: 'device', deviceName: 'VaIMod 客户端' });
+  const deviceUser = await attachMedals(env, publicUser(user));
   try {
     await env.KV.put(
       `pm:device:tok:${row.device_hash}`,
-      JSON.stringify({ token: sess.token, user: publicUser(user) }),
+      JSON.stringify({ token: sess.token, user: deviceUser }),
       { expirationTtl: DEVICE_TTL },
     );
   } catch {

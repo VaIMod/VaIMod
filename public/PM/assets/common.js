@@ -62,10 +62,12 @@ function initTheme() {
 initTheme();
 
 export class ApiClientError extends Error {
-  constructor(status, message, code) {
+  constructor(status, message, code, data) {
     super(message || `HTTP ${status}`);
     this.status = status;
     this.code = code || '';
+    this.data = data || null;
+    this.reason = data && typeof data.reason === 'string' ? data.reason : '';
   }
 }
 
@@ -93,7 +95,12 @@ export async function api(path, { method = 'GET', body, headers = {} } = {}) {
     data = null;
   }
   if (!res.ok || !data || data.ok === false) {
-    throw new ApiClientError(res.status, (data && data.error) || `请求失败（HTTP ${res.status}）`, data && data.code);
+    throw new ApiClientError(
+      res.status,
+      (data && data.error) || `请求失败（HTTP ${res.status}）`,
+      data && data.code,
+      data,
+    );
   }
   return data;
 }
@@ -259,4 +266,56 @@ export function pluginCoverNode(p, cls = 'pm-cover') {
   const src = p ? safeImage(p.cover) : '';
   if (!src) return null;
   return el('div', { class: cls }, el('img', { src, alt: `${p.name || '插件'} 封面`, loading: 'lazy' }));
+}
+
+const MEDAL_SVG =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="5"/><path d="M8.5 13.5 7 21l5-2.5L17 21l-1.5-7.5"/></svg>';
+
+export const MEDAL_COLORS = ['blue', 'green', 'amber', 'red', 'purple', 'cyan', 'pink', 'slate'];
+
+export const MEDAL_COLOR_LABELS = {
+  blue: '科技蓝',
+  green: '翡翠绿',
+  amber: '琥珀金',
+  red: '绯红',
+  purple: '星云紫',
+  cyan: '青色',
+  pink: '樱粉',
+  slate: '石墨',
+};
+
+export function medalColor(color) {
+  return MEDAL_COLORS.includes(color) ? color : 'blue';
+}
+
+export function medalNode(medal) {
+  const m = medal || {};
+  const color = medalColor(m.color);
+  const box = el('span', {
+    class: `pm-medal pm-medal-${color}`,
+    title: m.description ? `${m.name}：${m.description}` : m.name || '',
+  });
+  const ic = el('span', { class: 'pm-medal-ic', 'aria-hidden': 'true' });
+  const glyph = typeof m.glyph === 'string' && /^[A-Za-z0-9\u4e00-\u9fa5]{1,2}$/.test(m.glyph) ? m.glyph : '';
+  if (glyph) ic.textContent = glyph;
+  else ic.innerHTML = MEDAL_SVG;
+  box.append(ic, el('span', { class: 'pm-medal-name', text: m.name || '' }));
+  return box;
+}
+
+export function medalsRow(medals, opts = {}) {
+  const list = Array.isArray(medals) ? medals : [];
+  if (!list.length) return null;
+  const max = opts.max || list.length;
+  const wrap = el('span', { class: 'pm-medals' + (opts.compact ? ' pm-medals-compact' : '') });
+  list.slice(0, max).forEach((m) => wrap.appendChild(medalNode(m)));
+  if (list.length > max) {
+    wrap.appendChild(el('span', { class: 'pm-medal-more', text: `+${list.length - max}` }));
+  }
+  return wrap;
+}
+
+export function initialsOf(name) {
+  const s = String(name || '?').trim();
+  return s ? s.slice(0, 1).toUpperCase() : '?';
 }

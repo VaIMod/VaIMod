@@ -2,6 +2,7 @@
 import { ApiError, json, ok, readJson, assertSameSite, parseIntRange, cleanString } from '../http.js';
 import { rateLimit, randomId, sha256Hex, SLUG_RE, VERSION_RE } from '../security.js';
 import { requireUser, audit } from '../auth.js';
+import { getUserMedals } from '../medals.js';
 import {
   validatePluginSubmission,
   preparePluginRow,
@@ -199,6 +200,55 @@ export async function pluginDownload(ctx, slug, waitUntil) {
       ...CORS_PUBLIC,
     },
   });
+}
+
+export async function publicProfile(ctx, username) {
+  const { env, request } = ctx;
+  await rateLimit(env, request, 'public-profile', 120, 60);
+  const name = cleanString(String(username || ''), 40);
+  if (!/^[A-Za-z0-9_]{3,20}$/.test(name)) throw new ApiError(404, '用户不存在', 'NOT_FOUND');
+  const row = await env.DB.prepare(
+    'SELECT id, username, display_name, avatar, bio, role, banned, created_at FROM users WHERE username = ? COLLATE NOCASE',
+  )
+    .bind(name)
+    .first();
+  if (!row || Number(row.banned) === 1) throw new ApiError(404, '用户不存在', 'NOT_FOUND');
+  const medals = await getUserMedals(env, row.id);
+  const plugs = await env.DB.prepare(
+    `SELECT slug, name, summary, category, tags, icon, logo, live_version, downloads, published_at
+     FROM plugins WHERE owner_id = ? AND live_version IS NOT NULL AND status != 'offline'
+     ORDER BY published_at DESC LIMIT 30`,
+  )
+    .bind(row.id)
+    .all();
+  return json(
+    {
+      ok: true,
+      profile: {
+        username: row.username,
+        displayName: row.display_name || row.username,
+        avatar: row.avatar || null,
+        bio: row.bio || '',
+        role: row.role,
+        createdAt: row.created_at,
+        medals,
+        plugins: (plugs.results || []).map((p) => ({
+          slug: p.slug,
+          name: p.name,
+          summary: p.summary,
+          category: p.category,
+          tags: parseTags(p.tags),
+          icon: p.icon || '',
+          logo: p.logo || '',
+          version: p.live_version,
+          downloads: Number(p.downloads || 0),
+          publishedAt: p.published_at,
+        })),
+      },
+    },
+    200,
+    { ...CORS_PUBLIC, 'Cache-Control': 'public, max-age=30' },
+  );
 }
 
 // ---------------- 开发者路由 ----------------

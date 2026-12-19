@@ -1,7 +1,15 @@
-// 管理员路由：审核插件、上线下架、用户角色 / 封禁、审计日志、概览
+// 管理路由：审核插件、用户角色 / 封禁、勋章管理、审计日志、概览
 import { ApiError, ok, readJson, assertSameSite, cleanString, parseIntRange } from '../http.js';
 import { requireUser, audit, revokeUserSessions, publicUser, ROLE_RANK } from '../auth.js';
+import { rateLimit, randomId } from '../security.js';
 import { parseTags, scanPluginCode } from '../plugins.js';
+import {
+  MEDAL_COLORS,
+  publicMedal,
+  validateMedalInput,
+  listUserMedals,
+  getUserMedals,
+} from '../medals.js';
 
 function parseScan(raw) {
   try {
@@ -50,10 +58,17 @@ function adminPlugin(row, includeCode = false, versions = null) {
   return out;
 }
 
+function ymdUtc(ts) {
+  return new Date(ts * 1000).toISOString().slice(0, 10);
+}
+
 export async function overview(ctx) {
   const { env, request } = ctx;
   await requireUser(env, request, 'admin');
-  const [u, p, pending, live, dl] = await Promise.all([
+  const now = Math.floor(Date.now() / 1000);
+  const dayStart = Math.floor(now / 86400) * 86400;
+  const since = dayStart - 13 * 86400;
+  const [u, p, pending, live, dl, banned, medals] = await Promise.all([
     env.DB.prepare('SELECT COUNT(*) AS n FROM users').first(),
     env.DB.prepare('SELECT COUNT(*) AS n FROM plugins').first(),
     env.DB.prepare("SELECT COUNT(*) AS n FROM plugins WHERE status = 'pending'").first(),
@@ -61,10 +76,36 @@ export async function overview(ctx) {
       "SELECT COUNT(*) AS n FROM plugins WHERE live_version IS NOT NULL AND status != 'offline'",
     ).first(),
     env.DB.prepare('SELECT COALESCE(SUM(downloads), 0) AS n FROM plugins').first(),
+    env.DB.prepare('SELECT COUNT(*) AS n FROM users WHERE banned = 1').first(),
+    env.DB.prepare('SELECT COUNT(*) AS n FROM medals').first(),
   ]);
+  const [userTrend, pluginTrend] = await Promise.all([
+    env.DB.prepare(
+      "SELECT date(created_at, 'unixepoch') AS d, COUNT(*) AS n FROM users WHERE created_at >= ? GROUP BY d",
+    )
+      .bind(since)
+      .all(),
+    env.DB.prepare(
+      "SELECT date(created_at, 'unixepoch') AS d, COUNT(*) AS n FROM plugins WHERE created_at >= ? GROUP BY d",
+    )
+      .bind(since)
+      .all(),
+  ]);
+  const uMap = new Map((userTrend.results || []).map((r) => [r.d, Number(r.n)]));
+  const pMap = new Map((pluginTrend.results || []).map((r) => [r.d, Number(r.n)]));
+  const trend = [];
+  for (let i = 13; i >= 0; i--) {
+    const key = ymdUtc(dayStart - i * 86400);
+    trend.push({ date: key, users: uMap.get(key) || 0, plugins: pMap.get(key) || 0 });
+  }
   const recent = await env.DB.prepare(
     `SELECT a.id, a.action, a.target_type, a.target_id, a.detail, a.created_at, u.username AS actor_username
      FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id ORDER BY a.id DESC LIMIT 8`,
+  ).all();
+  const pendingList = await env.DB.prepare(
+    `SELECT p.id, p.slug, p.name, p.version, p.updated_at, u.username AS owner_username
+     FROM plugins p JOIN users u ON u.id = p.owner_id
+     WHERE p.status = 'pending' ORDER BY p.updated_at DESC LIMIT 5`,
   ).all();
   return ok({
     stats: {
@@ -73,8 +114,12 @@ export async function overview(ctx) {
       pending: Number(pending?.n || 0),
       live: Number(live?.n || 0),
       downloads: Number(dl?.n || 0),
+      banned: Number(banned?.n || 0),
+      medals: Number(medals?.n || 0),
     },
+    trend,
     recent: recent.results || [],
+    pendingPlugins: pendingList.results || [],
   });
 }
 
@@ -130,7 +175,8 @@ export async function getPlugin(ctx, id) {
 export async function reviewPlugin(ctx, id) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url);
-  const auth = await requireUser(env, request, 'admin');
+  const auth = await requireUser(env, request, 'admin', { web: true });
+  await rateLimit(env, request, 'admin-review', 300, 3600);
   const actor = auth.user;
   const body = await readJson(request, 10_000);
   const action = String(body.action || '');
@@ -172,9 +218,18 @@ export async function reviewPlugin(ctx, id) {
       .run();
     await env.DB.prepare(
       `UPDATE plugins SET status = 'published', live_version = ?, live_sha256 = ?, reject_reason = NULL,
-         published_at = COALESCE(published_at, ?), reviewed_by = ?, reviewed_at = ?, updated_at = ? WHERE id = ?`,
+         scan_report = ?, published_at = COALESCE(published_at, ?), reviewed_by = ?, reviewed_at = ?, updated_at = ? WHERE id = ?`,
     )
-      .bind(row.version, row.code_sha256, now, actor.id, now, now, id)
+      .bind(
+        row.version,
+        row.code_sha256,
+        JSON.stringify(rescan),
+        now,
+        actor.id,
+        now,
+        now,
+        id,
+      )
       .run();
     try {
       await env.KV.put(
@@ -238,7 +293,7 @@ export async function listUsers(ctx) {
   const { env, request, url } = ctx;
   await requireUser(env, request, 'admin');
   const q = cleanString(url.searchParams.get('q') || '', 60);
-  const page = parseIntRange(url.searchParams.get('page'), 1, 1, 100);
+  const page = parseIntRange(url.searchParams.get('page'), 1, 1, 500);
   const limit = 30;
   let rows;
   let totalRow;
@@ -270,11 +325,14 @@ export async function listUsers(ctx) {
       .bind(limit, (page - 1) * limit)
       .all();
   }
+  const list = rows.results || [];
+  const medalMap = await listUserMedals(env, list.map((r) => r.id));
   return ok({
-    items: (rows.results || []).map((r) => ({
+    items: list.map((r) => ({
       ...publicUser(r),
       banReason: r.ban_reason || '',
       pluginCount: Number(r.plugin_count || 0),
+      medals: medalMap.get(r.id) || [],
     })),
     total: Number(totalRow?.n || 0),
     page,
@@ -285,7 +343,8 @@ export async function listUsers(ctx) {
 export async function setUserRole(ctx, id) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url);
-  const { user: actor } = await requireUser(env, request, 'security_admin');
+  const { user: actor } = await requireUser(env, request, 'super_admin', { web: true });
+  await rateLimit(env, request, 'admin-role', 120, 3600);
   const body = await readJson(request, 10_000);
   const role = String(body.role || '');
   if (!['super_admin', 'admin', 'developer'].includes(role)) {
@@ -297,20 +356,46 @@ export async function setUserRole(ctx, id) {
   if (target.role === 'security_admin') {
     throw new ApiError(400, '安全策略管理员为系统唯一核心管理员，不可变更', 'ROOT_PROTECTED');
   }
+  if (target.role === role) throw new ApiError(400, '该用户已经是这个角色', 'ROLE_SAME');
+  const actorRank = ROLE_RANK[actor.role] || 0;
+  const targetRank = ROLE_RANK[target.role] || 0;
+  const nextRank = ROLE_RANK[role] || 0;
+  if (actor.role !== 'security_admin') {
+    if (targetRank >= ROLE_RANK.super_admin) {
+      throw new ApiError(403, '仅安全策略管理员可调整超级管理员的角色', 'FORBIDDEN');
+    }
+    if (nextRank >= ROLE_RANK.super_admin) {
+      throw new ApiError(403, '仅安全策略管理员可授予超级管理员', 'FORBIDDEN');
+    }
+  }
+  if (actorRank <= targetRank) {
+    throw new ApiError(403, '不能调整同级或更高权限账号的角色', 'FORBIDDEN');
+  }
   const now = Math.floor(Date.now() / 1000);
   await env.DB.prepare('UPDATE users SET role = ?, updated_at = ? WHERE id = ?')
     .bind(role, now, id)
     .run();
   await revokeUserSessions(env, id);
-  await audit(env, request, actor.id, 'user.role', 'user', id, `${target.username}: ${target.role} -> ${role}`);
+  await audit(
+    env,
+    request,
+    actor.id,
+    'user.role',
+    'user',
+    id,
+    `${target.username}: ${target.role} -> ${role}`,
+  );
   const fresh = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(id).first();
-  return ok({ user: publicUser(fresh) });
+  return ok({
+    user: { ...publicUser(fresh), banReason: fresh.ban_reason || '', medals: await getUserMedals(env, id) },
+  });
 }
 
 export async function banUser(ctx, id) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url);
-  const { user: actor } = await requireUser(env, request, 'super_admin');
+  const { user: actor } = await requireUser(env, request, 'super_admin', { web: true });
+  await rateLimit(env, request, 'admin-ban', 120, 3600);
   const body = await readJson(request, 10_000);
   const banned = body.banned === true;
   const reason = cleanString(body.reason ?? '', 200);
@@ -320,11 +405,15 @@ export async function banUser(ctx, id) {
   if (target.role === 'security_admin') {
     throw new ApiError(400, '安全策略管理员不可被封禁', 'ROOT_PROTECTED');
   }
+  if (target.role === 'super_admin' && actor.role !== 'security_admin') {
+    throw new ApiError(403, '仅安全策略管理员可处理超级管理员账号', 'FORBIDDEN');
+  }
   const now = Math.floor(Date.now() / 1000);
+  const finalReason = banned ? reason || '违反社区规范' : null;
   await env.DB.prepare(
     'UPDATE users SET banned = ?, ban_reason = ?, updated_at = ? WHERE id = ?',
   )
-    .bind(banned ? 1 : 0, banned ? reason || '违反社区规范' : null, now, id)
+    .bind(banned ? 1 : 0, finalReason, now, id)
     .run();
   if (banned) await revokeUserSessions(env, id);
   try {
@@ -332,23 +421,198 @@ export async function banUser(ctx, id) {
   } catch {
     /* ignore */
   }
-  await audit(env, request, actor.id, banned ? 'user.ban' : 'user.unban', 'user', id, `${target.username}${reason ? `: ${reason}` : ''}`);
+  await audit(
+    env,
+    request,
+    actor.id,
+    banned ? 'user.ban' : 'user.unban',
+    'user',
+    id,
+    `${target.username}${finalReason ? `: ${finalReason}` : ''}`,
+  );
   const fresh = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(id).first();
-  return ok({ user: publicUser(fresh) });
+  return ok({
+    user: { ...publicUser(fresh), banReason: fresh.ban_reason || '', medals: await getUserMedals(env, id) },
+  });
+}
+
+// ---------------- 勋章管理 ----------------
+
+export async function listMedals(ctx) {
+  const { env, request } = ctx;
+  await requireUser(env, request, 'admin');
+  const rows = await env.DB.prepare(
+    `SELECT m.*, (SELECT COUNT(*) FROM user_medals um WHERE um.medal_id = m.id) AS granted_count
+     FROM medals m ORDER BY m.sort ASC, m.created_at ASC LIMIT 200`,
+  ).all();
+  return ok({
+    colors: MEDAL_COLORS,
+    items: (rows.results || []).map((r) => ({
+      ...publicMedal(r),
+      grantedCount: Number(r.granted_count || 0),
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    })),
+  });
+}
+
+export async function createMedal(ctx) {
+  const { env, request } = ctx;
+  assertSameSite(request, ctx.url);
+  const { user: actor } = await requireUser(env, request, 'super_admin', { web: true });
+  await rateLimit(env, request, 'admin-medal', 120, 3600);
+  const body = await readJson(request, 10_000);
+  const input = validateMedalInput(body);
+  const dup = await env.DB.prepare('SELECT id FROM medals WHERE name = ? COLLATE NOCASE')
+    .bind(input.name)
+    .first();
+  if (dup) throw new ApiError(409, '已存在同名勋章', 'MEDAL_NAME_TAKEN');
+  const now = Math.floor(Date.now() / 1000);
+  const id = randomId('md_');
+  await env.DB.prepare(
+    `INSERT INTO medals (id, name, description, color, glyph, sort, created_by, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(
+      id,
+      input.name,
+      input.description || '',
+      input.color || 'blue',
+      input.glyph || '',
+      input.sort || 0,
+      actor.id,
+      now,
+      now,
+    )
+    .run();
+  await audit(env, request, actor.id, 'medal.create', 'medal', id, input.name);
+  const row = await env.DB.prepare('SELECT * FROM medals WHERE id = ?').bind(id).first();
+  return ok({ medal: { ...publicMedal(row), grantedCount: 0, createdAt: now, updatedAt: now } });
+}
+
+export async function updateMedal(ctx, id) {
+  const { env, request } = ctx;
+  assertSameSite(request, ctx.url);
+  const { user: actor } = await requireUser(env, request, 'super_admin', { web: true });
+  await rateLimit(env, request, 'admin-medal', 120, 3600);
+  const row = await env.DB.prepare('SELECT * FROM medals WHERE id = ?').bind(id).first();
+  if (!row) throw new ApiError(404, '勋章不存在', 'NOT_FOUND');
+  const body = await readJson(request, 10_000);
+  const input = validateMedalInput(body, { partial: true });
+  if (input.name && input.name.toLowerCase() !== String(row.name).toLowerCase()) {
+    const dup = await env.DB.prepare('SELECT id FROM medals WHERE name = ? COLLATE NOCASE AND id != ?')
+      .bind(input.name, id)
+      .first();
+    if (dup) throw new ApiError(409, '已存在同名勋章', 'MEDAL_NAME_TAKEN');
+  }
+  const sets = [];
+  const vals = [];
+  for (const key of ['name', 'description', 'color', 'glyph', 'sort']) {
+    if (input[key] !== undefined) {
+      sets.push(`${key} = ?`);
+      vals.push(input[key]);
+    }
+  }
+  if (!sets.length) throw new ApiError(400, '没有可更新的字段', 'NO_FIELDS');
+  const now = Math.floor(Date.now() / 1000);
+  sets.push('updated_at = ?');
+  vals.push(now, id);
+  await env.DB.prepare(`UPDATE medals SET ${sets.join(', ')} WHERE id = ?`)
+    .bind(...vals)
+    .run();
+  await audit(env, request, actor.id, 'medal.update', 'medal', id, input.name || row.name);
+  const fresh = await env.DB.prepare('SELECT * FROM medals WHERE id = ?').bind(id).first();
+  const cnt = await env.DB.prepare('SELECT COUNT(*) AS n FROM user_medals WHERE medal_id = ?')
+    .bind(id)
+    .first();
+  return ok({
+    medal: { ...publicMedal(fresh), grantedCount: Number(cnt?.n || 0), createdAt: fresh.created_at, updatedAt: fresh.updated_at },
+  });
+}
+
+export async function deleteMedal(ctx, id) {
+  const { env, request } = ctx;
+  assertSameSite(request, ctx.url);
+  const { user: actor } = await requireUser(env, request, 'super_admin', { web: true });
+  const row = await env.DB.prepare('SELECT * FROM medals WHERE id = ?').bind(id).first();
+  if (!row) throw new ApiError(404, '勋章不存在', 'NOT_FOUND');
+  const cnt = await env.DB.prepare('SELECT COUNT(*) AS n FROM user_medals WHERE medal_id = ?')
+    .bind(id)
+    .first();
+  await env.DB.prepare('DELETE FROM user_medals WHERE medal_id = ?').bind(id).run();
+  await env.DB.prepare('DELETE FROM medals WHERE id = ?').bind(id).run();
+  await audit(
+    env,
+    request,
+    actor.id,
+    'medal.delete',
+    'medal',
+    id,
+    `${row.name}（撤销 ${Number(cnt?.n || 0)} 次授予）`,
+  );
+  return ok({ deleted: true });
+}
+
+export async function setUserMedals(ctx, id) {
+  const { env, request } = ctx;
+  assertSameSite(request, ctx.url);
+  const { user: actor } = await requireUser(env, request, 'admin', { web: true });
+  await rateLimit(env, request, 'admin-medal-grant', 300, 3600);
+  const target = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(id).first();
+  if (!target) throw new ApiError(404, '用户不存在', 'NOT_FOUND');
+  const body = await readJson(request, 5000);
+  const action = String(body.action || '');
+  const medalId = cleanString(String(body.medalId || ''), 40);
+  if (action !== 'grant' && action !== 'revoke') throw new ApiError(400, '未知的勋章操作', 'BAD_ACTION');
+  const medal = await env.DB.prepare('SELECT * FROM medals WHERE id = ?').bind(medalId).first();
+  if (!medal) throw new ApiError(404, '勋章不存在', 'NOT_FOUND');
+  const now = Math.floor(Date.now() / 1000);
+  if (action === 'grant') {
+    const note = cleanString(body.note ?? '', 100);
+    await env.DB.prepare(
+      `INSERT INTO user_medals (user_id, medal_id, granted_by, note, granted_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, medal_id) DO UPDATE SET granted_by = excluded.granted_by, note = excluded.note, granted_at = excluded.granted_at`,
+    )
+      .bind(id, medalId, actor.id, note, now)
+      .run();
+    await audit(env, request, actor.id, 'medal.grant', 'user', id, `${target.username} <- ${medal.name}${note ? ` | ${note}` : ''}`);
+  } else {
+    await env.DB.prepare('DELETE FROM user_medals WHERE user_id = ? AND medal_id = ?')
+      .bind(id, medalId)
+      .run();
+    await audit(env, request, actor.id, 'medal.revoke', 'user', id, `${target.username} -/- ${medal.name}`);
+  }
+  return ok({ medals: await getUserMedals(env, id) });
 }
 
 export async function listAudit(ctx) {
   const { env, request, url } = ctx;
   await requireUser(env, request, 'admin');
   const limit = parseIntRange(url.searchParams.get('limit'), 100, 1, 200);
-  const rows = await env.DB.prepare(
-    `SELECT a.id, a.action, a.target_type, a.target_id, a.detail, a.ip_hash, a.created_at,
-            u.username AS actor_username, u.display_name AS actor_name
-     FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id
-     ORDER BY a.id DESC LIMIT ?`,
-  )
-    .bind(limit)
-    .all();
+  const kind = cleanString(url.searchParams.get('kind') || '', 20);
+  let rows;
+  if (kind) {
+    const like = `${kind.replace(/[\\%_]/g, (m) => '\\' + m)}.%`;
+    rows = await env.DB.prepare(
+      `SELECT a.id, a.action, a.target_type, a.target_id, a.detail, a.ip_hash, a.created_at,
+              u.username AS actor_username, u.display_name AS actor_name
+       FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id
+       WHERE a.action LIKE ? ESCAPE '\\'
+       ORDER BY a.id DESC LIMIT ?`,
+    )
+      .bind(like, limit)
+      .all();
+  } else {
+    rows = await env.DB.prepare(
+      `SELECT a.id, a.action, a.target_type, a.target_id, a.detail, a.ip_hash, a.created_at,
+              u.username AS actor_username, u.display_name AS actor_name
+       FROM audit_logs a LEFT JOIN users u ON u.id = a.actor_id
+       ORDER BY a.id DESC LIMIT ?`,
+    )
+      .bind(limit)
+      .all();
+  }
   return ok({ items: rows.results || [] });
 }
 

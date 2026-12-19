@@ -13,6 +13,8 @@ import {
   pluginCoverNode,
   currentTheme,
   safeImage,
+  medalsRow,
+  initialsOf,
   API,
 } from './common.js';
 
@@ -33,7 +35,7 @@ const state = {
   myPlugins: [],
   editId: '',
   pendingAvatar: undefined,
-  profileAvatar: null,
+  sessions: [],
   device: '',
   deviceBusy: false,
 };
@@ -65,6 +67,9 @@ const els = {
   pluginDetail: $('pluginDetail'),
   deviceDialog: $('deviceDialog'),
   deviceBody: $('deviceBody'),
+  sessionsBox: $('sessionsBox'),
+  profileDialog: $('profileDialog'),
+  profileBody: $('profileBody'),
 };
 
 $('yr').textContent = String(new Date().getFullYear());
@@ -106,10 +111,9 @@ function renderAuthArea() {
   const av = el('button', { class: 'pm-userbtn', type: 'button', title: '账号资料', onclick: () => scrollToDev() });
   const avatarSrc = safeImage(state.me.avatar);
   if (avatarSrc) {
-    const img = el('img', { src: avatarSrc, alt: '' });
-    av.appendChild(img);
+    av.appendChild(el('img', { src: avatarSrc, alt: '' }));
   } else {
-    av.appendChild(el('span', { class: 'pm-avatar-fallback', text: (state.me.displayName || state.me.username).slice(0, 1) }));
+    av.appendChild(el('span', { class: 'pm-avatar-fallback', text: initialsOf(state.me.displayName || state.me.username) }));
   }
   av.appendChild(el('span', { class: 'pm-userbtn-name', text: state.me.displayName || state.me.username }));
   av.appendChild(el('span', { class: 'pm-rolebadge', text: roleLabel(state.me.role) }));
@@ -133,6 +137,8 @@ async function logout() {
     /* 即使请求失败也清本地状态 */
   }
   state.me = null;
+  state.pendingAvatar = undefined;
+  state.sessions = [];
   renderAuthArea();
   renderDev();
   toast('已退出登录');
@@ -239,7 +245,8 @@ function mountTurnstile() {
   tryMount(0);
 }
 
-function setAuthError(msg) {
+function setAuthError(msg, kind = '') {
+  els.authError.className = 'pm-error' + (kind ? ' ' + kind : '');
   if (!msg) {
     els.authError.hidden = true;
     els.authError.textContent = '';
@@ -319,6 +326,7 @@ async function onLoginSubmit(e) {
       },
     });
     state.me = data.user;
+    state.pendingAvatar = undefined;
     els.loginForm.reset();
     closeAuth();
     renderAuthArea();
@@ -326,7 +334,7 @@ async function onLoginSubmit(e) {
     if (state.device) renderDevice();
     toast(`欢迎回来，${state.me.displayName || state.me.username}`);
   } catch (err) {
-    setAuthError(err.message || '登录失败');
+    setAuthError(err.message || '登录失败', err && err.code === 'BANNED' ? 'pm-banned' : '');
     resetTurnstile();
   } finally {
     btn.disabled = false;
@@ -362,6 +370,7 @@ async function onRegisterSubmit(e) {
       },
     });
     state.me = data.user;
+    state.pendingAvatar = undefined;
     els.registerForm.reset();
     closeAuth();
     renderAuthArea();
@@ -419,10 +428,25 @@ function pluginCard(p) {
   const top = el('div', { class: 'pm-card-top' });
   top.appendChild(pluginLogoNode(p));
   const titleWrap = el('div', { class: 'pm-card-titlewrap' });
-  titleWrap.append(
-    el('h3', { class: 'pm-card-title', text: p.name }),
-    el('div', { class: 'pm-card-meta', text: `v${p.version} · ${p.author}${p.category ? ' · ' + p.category : ''}` }),
-  );
+  const cardMeta = el('div', { class: 'pm-card-meta' });
+  cardMeta.append(`v${p.version} · `);
+  if (p.authorUsername) {
+    cardMeta.appendChild(
+      el('button', {
+        type: 'button',
+        class: 'pm-author-link',
+        title: `查看 ${p.author} 的主页`,
+        onclick: (e) => {
+          e.stopPropagation();
+          showPublicProfile(p.authorUsername);
+        },
+      }, p.author),
+    );
+  } else {
+    cardMeta.appendChild(p.author || 'unknown');
+  }
+  if (p.category) cardMeta.append(` · ${p.category}`);
+  titleWrap.append(el('h3', { class: 'pm-card-title', text: p.name }), cardMeta);
   top.appendChild(titleWrap);
   card.appendChild(top);
   card.appendChild(el('p', { class: 'pm-card-desc', text: p.summary }));
@@ -525,10 +549,22 @@ async function showPluginDetail(slug) {
     const head = el('div', { class: 'pm-detail-head' });
     head.appendChild(pluginLogoNode(p, 'pm-icon-lg'));
     const hw = el('div', {});
-    hw.append(
-      el('h2', { class: 'pm-detail-title', text: p.name }),
-      el('div', { class: 'pm-card-meta', text: `v${p.version} · ${p.author}${p.category ? ' · ' + p.category : ''} · ${p.downloads} 次下载` }),
-    );
+    const detailMeta = el('div', { class: 'pm-card-meta' });
+    detailMeta.append(`v${p.version} · `);
+    if (p.authorUsername) {
+      detailMeta.appendChild(
+        el('button', {
+          type: 'button',
+          class: 'pm-author-link',
+          title: `查看 ${p.author} 的主页`,
+          onclick: () => showPublicProfile(p.authorUsername),
+        }, p.author),
+      );
+    } else {
+      detailMeta.appendChild(p.author || 'unknown');
+    }
+    detailMeta.append(`${p.category ? ' · ' + p.category : ''} · ${p.downloads} 次下载`);
+    hw.append(el('h2', { class: 'pm-detail-title', text: p.name }), detailMeta);
     head.appendChild(hw);
     els.pluginDetail.appendChild(head);
     els.pluginDetail.appendChild(el('p', { class: 'pm-detail-summary', text: p.summary }));
@@ -598,6 +634,8 @@ function renderDev() {
   els.devGate.hidden = logged;
   if (!logged) {
     clear(els.devGate);
+    if (els.sessionsBox) clear(els.sessionsBox);
+    state.sessions = [];
     els.devGate.append(
       el('h3', { text: '登录后进入开发者中心' }),
       el('p', { class: 'pm-hint', text: '注册账号并通过 Cloudflare Turnstile 人机验证，即可上传插件、管理头像与密码，等待管理员审核上线。' }),
@@ -610,46 +648,70 @@ function renderDev() {
   }
   renderProfile();
   renderMyPlugins();
+  loadSessions();
 }
 
 function renderProfile() {
   clear(els.profileBox);
   const u = state.me;
   const row = el('div', { class: 'pm-profile-row' });
-  const avatarBox = el('div', { class: 'pm-avatar-preview' });
-  const src = safeImage(state.pendingAvatar !== undefined ? state.pendingAvatar : (state.profileAvatar !== undefined ? state.profileAvatar : u.avatar));
-  if (src) avatarBox.appendChild(el('img', { src, alt: '头像' }));
-  else avatarBox.textContent = (u.displayName || u.username).slice(0, 1);
+  const currentAvatar = state.pendingAvatar !== undefined ? state.pendingAvatar : u.avatar;
+  const avatarSrc = safeImage(currentAvatar);
+  const avatarBox = el('div', { class: 'pm-avatar-preview' + (avatarSrc ? '' : ' pm-avatar-empty') });
+  if (avatarSrc) avatarBox.appendChild(el('img', { src: avatarSrc, alt: '头像' }));
+  else avatarBox.textContent = initialsOf(u.displayName || u.username);
   row.appendChild(avatarBox);
+
   const fields = el('div', { class: 'pm-profile-fields' });
-  fields.append(
-    el('div', { class: 'pm-profile-name', text: u.displayName || u.username }),
-    el('div', { class: 'pm-hint', text: `@${u.username} · ${u.email} · ${roleLabel(u.role)}` }),
+  const nameRow = el('div', { class: 'pm-profile-name' });
+  nameRow.append(
+    el('span', { text: u.displayName || u.username }),
+    el('span', { class: `pm-badge pm-badge-role-${u.role}`, text: roleLabel(u.role) }),
   );
+  fields.append(nameRow, el('div', { class: 'pm-hint', text: `@${u.username} · ${u.email}` }));
+  const medals = medalsRow(u.medals, { compact: true });
+  if (medals) fields.appendChild(medals);
+  else fields.appendChild(el('div', { class: 'pm-hint', text: '暂未获得勋章' }));
+
+  const uploadRow = el('div', { class: 'pm-avatar-actions' });
   const fileInput = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', class: 'pm-file' });
-  fileInput.addEventListener('change', () => {
+  uploadRow.appendChild(fileInput);
+  if (state.pendingAvatar !== undefined) {
+    uploadRow.append(
+      el('span', { class: 'pm-hint pm-pending', text: '新头像待保存' }),
+      el('button', { type: 'button', class: 'pm-btn pm-btn-sm pm-btn-ghost', onclick: () => { state.pendingAvatar = undefined; renderProfile(); } }, '取消更换'),
+    );
+  }
+  fields.appendChild(uploadRow);
+  fields.appendChild(el('div', { class: 'pm-hint', text: '支持 PNG / JPEG / WebP / GIF，自动居中裁剪为 256×256 并压缩到 200KB 内。' }));
+  row.appendChild(fields);
+  els.profileBox.appendChild(row);
+
+  fileInput.addEventListener('change', async () => {
     const f = fileInput.files && fileInput.files[0];
     if (!f) return;
-    if (f.size > 256 * 1024) {
-      toast('头像不能超过 256KB', 'err');
+    if (!IMAGE_TYPES.includes(f.type)) {
+      toast('仅支持 PNG / JPEG / WebP / GIF', 'err');
       fileInput.value = '';
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = String(reader.result || '');
-      if (!/^data:image\/(png|jpeg|webp|gif);base64,/.test(dataUrl)) {
-        toast('仅支持 PNG / JPEG / WebP / GIF', 'err');
-        return;
-      }
+    if (f.size > 8 * 1024 * 1024) {
+      toast('原图不能超过 8MB', 'err');
+      fileInput.value = '';
+      return;
+    }
+    try {
+      toast('正在处理头像…');
+      const dataUrl = await prepareImage(f, { w: 256, h: 256, mode: 'cover', maxBytes: 200 * 1024 });
       state.pendingAvatar = dataUrl;
       renderProfile();
-    };
-    reader.readAsDataURL(f);
+      toast('头像已更新，点击保存资料后生效');
+    } catch (err) {
+      toast(err.message || '头像处理失败', 'err');
+    } finally {
+      fileInput.value = '';
+    }
   });
-  fields.appendChild(el('label', { class: 'pm-hint' }, '更换头像（PNG/JPEG/WebP/GIF，DataURL 存储，≤256KB）', fileInput));
-  row.appendChild(fields);
-  els.profileBox.appendChild(row);
 
   const form = el('form', { class: 'pm-form pm-form-mini' });
   const nameLabel = el('label', { class: 'pm-field' }, el('span', { text: '昵称' }));
@@ -670,7 +732,6 @@ function renderProfile() {
       const data = await api('/auth/profile', { method: 'PATCH', body });
       state.me = data.user;
       state.pendingAvatar = undefined;
-      state.profileAvatar = undefined;
       toast('资料已保存');
       renderAuthArea();
       renderProfile();
@@ -681,6 +742,140 @@ function renderProfile() {
     }
   });
   els.profileBox.appendChild(form);
+}
+
+const WEB_SESSION_SVG =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>';
+const DEVICE_SESSION_SVG =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>';
+
+function renderSessions() {
+  const box = els.sessionsBox;
+  if (!box) return;
+  clear(box);
+  const list = state.sessions || [];
+  const head = el('div', { class: 'pm-sessions-head' });
+  head.appendChild(el('span', { class: 'pm-hint', text: list.length ? `共 ${list.length} 个有效会话` : '暂无登录设备信息' }));
+  if (list.some((s) => !s.current)) {
+    head.appendChild(
+      el('button', { type: 'button', class: 'pm-btn pm-btn-sm pm-btn-ghost', onclick: () => revokeSessions('others') }, '退出其他设备'),
+    );
+  }
+  box.appendChild(head);
+  for (const s of list) {
+    const item = el('div', { class: 'pm-session' + (s.current ? ' is-current' : '') });
+    const ic = el('span', { class: 'pm-session-ic', 'aria-hidden': 'true', html: s.client === 'device' ? DEVICE_SESSION_SVG : WEB_SESSION_SVG });
+    const text = el('div', { class: 'pm-session-text' });
+    const line = el('div', { class: 'pm-session-name' });
+    line.append(
+      el('strong', { text: s.deviceName || (s.client === 'device' ? 'VaIMod 客户端' : '浏览器') }),
+      el('span', { class: 'pm-tag', text: s.client === 'device' ? '客户端' : '网页' }),
+    );
+    if (s.current) line.appendChild(el('span', { class: 'pm-tag pm-tag-on', text: '当前会话' }));
+    text.append(line, el('div', { class: 'pm-hint', text: `登录于 ${fmtTime(s.createdAt)} · 有效期至 ${fmtTime(s.expiresAt)}` }));
+    item.append(ic, text);
+    if (!s.current) {
+      item.appendChild(
+        el('button', { type: 'button', class: 'pm-btn pm-btn-sm pm-btn-ghost', onclick: () => revokeSessions('one', s.id) }, '下线'),
+      );
+    }
+    box.appendChild(item);
+  }
+}
+
+async function loadSessions() {
+  try {
+    const data = await api('/auth/sessions');
+    state.sessions = data.items || [];
+  } catch {
+    state.sessions = [];
+  }
+  renderSessions();
+}
+
+async function revokeSessions(mode, id) {
+  const tip = mode === 'others' ? '确定退出其他所有设备的登录？' : '确定下线该设备？';
+  if (!confirm(tip)) return;
+  try {
+    const data = await api('/auth/sessions/revoke', {
+      method: 'POST',
+      body: mode === 'one' ? { mode: 'one', id } : { mode },
+    });
+    if (data.signedOut) {
+      state.me = null;
+      state.sessions = [];
+      state.pendingAvatar = undefined;
+      renderAuthArea();
+      renderDev();
+      return;
+    }
+    toast(mode === 'others' ? '其他设备已全部下线' : '已下线该设备');
+    await loadSessions();
+  } catch (err) {
+    toast(err.message || '操作失败', 'err');
+  }
+}
+
+async function showPublicProfile(username) {
+  if (!els.profileDialog) return;
+  clear(els.profileBody);
+  els.profileBody.appendChild(skeletonCards(1));
+  if (!els.profileDialog.open) els.profileDialog.showModal();
+  try {
+    const data = await api('/profile/' + encodeURIComponent(username));
+    const p = data.profile;
+    clear(els.profileBody);
+    const head = el('div', { class: 'pm-pub-head' });
+    const avatarSrc = safeImage(p.avatar);
+    const avatarBox = el('div', { class: 'pm-avatar-preview pm-avatar-md' + (avatarSrc ? '' : ' pm-avatar-empty') });
+    if (avatarSrc) avatarBox.appendChild(el('img', { src: avatarSrc, alt: '' }));
+    else avatarBox.textContent = initialsOf(p.displayName || p.username);
+    const hw = el('div', { class: 'pm-pub-text' });
+    hw.append(
+      el('div', { class: 'pm-pub-name', text: p.displayName || p.username }),
+      el('div', { class: 'pm-hint', text: `@${p.username} · ${roleLabel(p.role)} · 加入于 ${fmtTime(p.createdAt)}` }),
+    );
+    const medals = medalsRow(p.medals);
+    if (medals) hw.appendChild(medals);
+    head.append(avatarBox, hw);
+    els.profileBody.appendChild(head);
+    if (p.bio) els.profileBody.appendChild(el('p', { class: 'pm-pub-bio', text: p.bio }));
+    els.profileBody.appendChild(el('h3', { class: 'pm-detail-sub', text: `已上线插件（${(p.plugins || []).length}）` }));
+    if (!(p.plugins || []).length) {
+      els.profileBody.appendChild(el('p', { class: 'pm-hint', text: '该作者还没有已上线的插件。' }));
+    } else {
+      const list = el('div', { class: 'pm-pub-plugins' });
+      for (const it of p.plugins) {
+        list.appendChild(
+          el('button', {
+            type: 'button',
+            class: 'pm-pub-plugin',
+            onclick: () => {
+              els.profileDialog.close();
+              showPluginDetail(it.slug);
+            },
+          },
+          pluginLogoNode(it, 'pm-icon-sm'),
+          el('span', { class: 'pm-pub-plugin-name', text: it.name }),
+          el('span', { class: 'pm-hint', text: `v${it.version} · ${it.downloads} 次下载` }),
+          ),
+        );
+      }
+      els.profileBody.appendChild(list);
+    }
+  } catch (err) {
+    clear(els.profileBody);
+    els.profileBody.appendChild(el('p', { class: 'pm-error', text: `加载失败：${err.message || err}` }));
+  }
+}
+
+if (els.profileDialog) {
+  const closeProfile = () => els.profileDialog.close();
+  const closeBtn = $('profileClose');
+  if (closeBtn) closeBtn.addEventListener('click', closeProfile);
+  els.profileDialog.addEventListener('click', (e) => {
+    if (e.target === els.profileDialog) closeProfile();
+  });
 }
 
 $('passwordForm').addEventListener('submit', async (e) => {

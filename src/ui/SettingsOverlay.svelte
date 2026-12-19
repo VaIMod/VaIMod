@@ -56,6 +56,19 @@
     return name.slice(0, 1).toUpperCase();
   });
 
+  const medalPalette = new Set(['blue', 'green', 'amber', 'red', 'purple', 'cyan', 'pink', 'slate']);
+
+  const userMedals = $derived.by(() => {
+    const list = Array.isArray(user?.medals) ? user!.medals! : [];
+    return list.slice(0, 6).map((m) => ({
+      id: String(m.id || ''),
+      name: String(m.name || ''),
+      description: String(m.description || ''),
+      color: medalPalette.has(String(m.color || '')) ? String(m.color) : 'blue',
+      glyph: typeof m.glyph === 'string' && /^[A-Za-z0-9\u4e00-\u9fa5]{1,2}$/.test(m.glyph) ? m.glyph : '',
+    }));
+  });
+
   function updateSetting(patch: Partial<Settings>) {
     const next = { ...settings, ...patch };
     saveSettings(next);
@@ -553,6 +566,18 @@
         <div class="svp-account-text">
           <div class="svp-account-name">{user.displayName || user.username}</div>
           <div class="svp-account-meta">@{user.username} · {roleLabel(user.role)}</div>
+          {#if userMedals.length}
+            <div class="svp-account-medals">
+              {#each userMedals as m (m.id)}
+                <span class="svp-account-medal" data-color={m.color} title={m.description || m.name}>
+                  <span class="svp-account-medal-ic" aria-hidden="true">
+                    {#if m.glyph}{m.glyph}{:else}<svg viewBox="0 0 24 24"><circle cx="12" cy="9" r="5"/><path d="M8.5 13.5 7 21l5-2.5L17 21l-1.5-7.5"/></svg>{/if}
+                  </span>
+                  <span class="svp-account-medal-name">{m.name}</span>
+                </span>
+              {/each}
+            </div>
+          {/if}
         </div>
         <button
           class="svp-btn svp-btn-sm svp-btn-red-ghost svp-account-logout"

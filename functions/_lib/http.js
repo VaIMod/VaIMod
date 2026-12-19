@@ -1,10 +1,11 @@
 // HTTP 基础工具：统一 JSON 响应、错误、请求体读取、Cookie、客户端 IP 与安全头。
 
 export class ApiError extends Error {
-  constructor(status, message, code = '') {
+  constructor(status, message, code = '', details = null) {
     super(message);
     this.status = status;
     this.code = code;
+    this.details = details && typeof details === 'object' ? details : null;
   }
 }
 
@@ -58,8 +59,10 @@ export function ok(data = {}) {
   return json({ ok: true, ...data });
 }
 
-export function fail(status, message, code = '') {
-  return json({ ok: false, error: message, code }, status);
+export function fail(status, message, code = '', details = null) {
+  const body = { ok: false, error: message, code };
+  if (details && typeof details === 'object') Object.assign(body, details);
+  return json(body, status);
 }
 
 export function clientIp(request) {
@@ -122,22 +125,25 @@ export async function readJson(request, maxBytes = 400_000) {
   return data;
 }
 
-/** 网页修改类请求的来源校验（同源 + 客户端标记，配合 SameSite Cookie 防 CSRF） */
+/** 网页修改类请求的来源校验（强制同源 Origin + 客户端标记，配合 SameSite Cookie 防 CSRF） */
 export function assertSameSite(request, url) {
   if ((request.headers.get('X-PM-Client') || '') !== 'web') {
     throw new ApiError(403, '缺少客户端标记', 'CSRF_GUARD');
   }
   const origin = request.headers.get('Origin');
-  if (origin) {
-    let o;
-    try {
-      o = new URL(origin);
-    } catch {
-      throw new ApiError(403, '来源非法', 'BAD_ORIGIN');
-    }
-    if (o.protocol !== url.protocol || o.host !== url.host) {
-      throw new ApiError(403, '跨站请求被拒绝', 'BAD_ORIGIN');
-    }
+  if (!origin) throw new ApiError(403, '缺少来源信息', 'BAD_ORIGIN');
+  let o;
+  try {
+    o = new URL(origin);
+  } catch {
+    throw new ApiError(403, '来源非法', 'BAD_ORIGIN');
+  }
+  if (o.protocol !== url.protocol || o.host !== url.host) {
+    throw new ApiError(403, '跨站请求被拒绝', 'BAD_ORIGIN');
+  }
+  const site = request.headers.get('Sec-Fetch-Site');
+  if (site && site !== 'same-origin') {
+    throw new ApiError(403, '跨站请求被拒绝', 'BAD_ORIGIN');
   }
 }
 

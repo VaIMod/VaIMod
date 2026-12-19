@@ -9,7 +9,7 @@
 <meta name="color-scheme" content="dark light">
 <link rel="icon" type="image/svg+xml" href="/assets/logo.svg">
 <script src="../assets/theme-init.js"></script>
-<link rel="stylesheet" href="./assets/pm.css?v=53">
+<link rel="stylesheet" href="./assets/pm.css?v=54">
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
 </head>
 <body>
@@ -95,6 +95,8 @@
           <div class="pm-panel">
             <h3>账号资料</h3>
             <div id="profileBox" class="pm-profile"></div>
+            <div class="pm-subhead"><h3>登录设备</h3><span class="pm-hint">浏览器与 VaIMod 客户端共用同一账号</span></div>
+            <div id="sessionsBox" class="pm-sessions"></div>
             <form id="passwordForm" class="pm-form pm-form-mini">
               <h4>修改密码</h4>
               <label class="pm-field"><span>当前密码</span><input type="password" name="currentPassword" autocomplete="current-password" required></label>
@@ -217,6 +219,13 @@
   </div>
 </dialog>
 
+<dialog id="profileDialog" class="pm-dialog">
+  <div class="pm-dialog-card">
+    <button type="button" class="pm-close" id="profileClose" aria-label="关闭">×</button>
+    <div id="profileBody" class="pm-pub"></div>
+  </div>
+</dialog>
+
 <dialog id="pluginDialog" class="pm-dialog pm-dialog-wide">
   <div class="pm-dialog-card">
     <button type="button" class="pm-close" id="pluginClose" aria-label="关闭">×</button>
@@ -224,6 +233,6 @@
   </div>
 </dialog>
 
-<script type="module" src="./assets/market.js?v=53"></script>
+<script type="module" src="./assets/market.js?v=54"></script>
 </body>
 </html>
