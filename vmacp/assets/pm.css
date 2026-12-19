@@ -39,7 +39,7 @@ html[data-theme="light"]{
 *{margin:0;padding:0;box-sizing:border-box}
 html{scroll-behavior:smooth}
 body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:15px;line-height:1.6;min-height:100vh;display:flex;flex-direction:column;-webkit-font-smoothing:antialiased;overflow-x:hidden}
-body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;background:radial-gradient(1100px 460px at 50% -200px,var(--glow),transparent 72%)}
+body::before{content:"";position:absolute;top:0;left:0;right:0;height:100vh;z-index:0;pointer-events:none;background:radial-gradient(1100px 460px at 50% -200px,var(--glow),transparent 72%)}
 a{color:inherit;text-decoration:none}
 button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit}
 img{max-width:100%}
@@ -207,8 +207,11 @@ textarea{resize:vertical;line-height:1.55}
 .pm-auth-tabs{display:flex;gap:4px;margin-bottom:16px;background:var(--surface-3);border-radius:10px;padding:3px;width:max-content}
 .pm-auth-tab{border:none;background:transparent;color:var(--dim);font-size:13px;font-weight:600;padding:7px 18px;border-radius:8px;cursor:pointer}
 .pm-auth-tab.on{background:var(--blue);color:#fff}
-.pm-turnstile-wrap{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin:12px 0 2px;padding:10px 12px;border:1px solid var(--hair);border-radius:12px;background:var(--surface-2);min-height:88px;justify-content:center;min-width:0}
-.pm-turnstile{width:100%;min-height:65px;display:flex;align-items:center;justify-content:flex-start;max-width:100%;overflow:hidden}
+/* v60：登录框不再显示常驻的空验证框（interaction-only 下多数时候无组件，空边框像「黑边框」）。
+   仅保留提示文字；当 Cloudflare 真的需要交互时，它自己的验证框会原位出现。 */
+.pm-turnstile-wrap{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin:12px 0 2px;min-width:0}
+.pm-turnstile{width:100%;min-height:0;display:flex;align-items:center;justify-content:flex-start;max-width:100%;overflow:hidden}
+.pm-turnstile:has(iframe){min-height:65px}
 .pm-turnstile>div{max-width:100%}
 .pm-turnstile-hint{font-size:11.5px;color:var(--dim)}
 .pm-turnstile-hint.ok{color:var(--ok-text)}
@@ -316,7 +319,6 @@ textarea{resize:vertical;line-height:1.55}
   .pm-grid{grid-template-columns:minmax(0,1fr)}
   .pm-profile-row{flex-direction:column}
   .pm-dialog-card{padding:18px}
-  .pm-turnstile-wrap{padding:8px 10px}
 }
 @media(max-width:420px){
   .pm-brand-sub{display:none}
@@ -650,3 +652,35 @@ html[data-theme="light"] .pm-ann-success{background:rgba(26,127,55,.08);border-c
 }
 .pm-url-input::placeholder{color:var(--faint)}
 .pm-url-input:focus{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-wash);outline:none}
+
+/* ===== v60：顶栏间距再放宽（登录态下「安装 VaIMod」与主题切换器之间保持充足空隙）
+        + 顶部辉光改为随页面滚动（不再在导航栏下方固定出一条浅色光带） ===== */
+.pm-top-in{gap:22px}
+.pm-nav{padding-right:34px}
+@media(max-width:1240px){
+  .pm-nav{padding-right:22px}
+}
+@media(max-width:1100px){
+  .pm-top-in{gap:14px}
+  .pm-nav{padding-right:14px}
+}
+@media(max-width:1000px){
+  .pm-top-in{gap:10px}
+  .pm-nav{padding-right:0}
+}
+
+/* ===== v63：详情 / 审核弹窗统一纵向节奏 =====
+   全局 reset 后 h2/h3/p/pre/label 默认 margin 全为 0，旧结构只靠个别类自带 margin，
+   结果头部信息行、说明、源码预览、审核备注与底部操作按钮整片贴在一起。
+   改为容器级 flex + gap，子元素自带 margin 归零（ID 选择器优先级高于单类）。 */
+#pluginDetail,
+#reviewContent{display:flex;flex-direction:column;gap:12px}
+#pluginDetail>*,
+#reviewContent>*{margin-top:0;margin-bottom:0}
+#pluginDetail>.pm-form-actions,
+#reviewContent>.pm-form-actions{margin-top:4px}
+
+/* ===== v63：顶栏在登录态（用户按钮带角色徽章）下把导航末项「安装 VaIMod」挤出裁切 =====
+   容器最宽 1120-80=1040px：品牌 170 + 导航 495 + 工具区 402 + 间距 44 = 1111 > 1040。
+   隐藏顶栏用户按钮内的角色徽章（角色仍在用户主页 / 管理后台显示），释放 ~95px。 */
+.pm-autharea .pm-userbtn .pm-rolebadge{display:none}

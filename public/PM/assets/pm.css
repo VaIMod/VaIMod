@@ -668,3 +668,19 @@ html[data-theme="light"] .pm-ann-success{background:rgba(26,127,55,.08);border-c
   .pm-top-in{gap:10px}
   .pm-nav{padding-right:0}
 }
+
+/* ===== v63：详情 / 审核弹窗统一纵向节奏 =====
+   全局 reset 后 h2/h3/p/pre/label 默认 margin 全为 0，旧结构只靠个别类自带 margin，
+   结果头部信息行、说明、源码预览、审核备注与底部操作按钮整片贴在一起。
+   改为容器级 flex + gap，子元素自带 margin 归零（ID 选择器优先级高于单类）。 */
+#pluginDetail,
+#reviewContent{display:flex;flex-direction:column;gap:12px}
+#pluginDetail>*,
+#reviewContent>*{margin-top:0;margin-bottom:0}
+#pluginDetail>.pm-form-actions,
+#reviewContent>.pm-form-actions{margin-top:4px}
+
+/* ===== v63：顶栏在登录态（用户按钮带角色徽章）下把导航末项「安装 VaIMod」挤出裁切 =====
+   容器最宽 1120-80=1040px：品牌 170 + 导航 495 + 工具区 402 + 间距 44 = 1111 > 1040。
+   隐藏顶栏用户按钮内的角色徽章（角色仍在用户主页 / 管理后台显示），释放 ~95px。 */
+.pm-autharea .pm-userbtn .pm-rolebadge{display:none}

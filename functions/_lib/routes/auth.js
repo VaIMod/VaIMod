@@ -351,6 +351,7 @@ export async function changePassword(ctx) {
 // ---------------- VMACP → 主站一键登录（一次性桥接密钥） ----------------
 // 管理后台（vmacp）持 Bearer 令牌时可申请 5 分钟一次性密钥，主站页面用 ?otk= 换取正式会话 Cookie。
 // 密钥只存 SHA-256 摘要、单次有效，换取时需主站同源 web 客户端。
+// 存储用 D1 bridge_keys（强一致）：KV 跨节点最终一致，刚写入马上在另一节点读取会读不到，导致「刚发起就失效」。
 
 const BRIDGE_TTL = 300;
 
@@ -360,14 +361,18 @@ export async function bridgeCreate(ctx) {
   await rateLimit(env, request, 'auth-bridge', 10, 3600);
   const key = randomToken(24);
   const hash = await sha256Hex(key);
+  const now = Math.floor(Date.now() / 1000);
   try {
-    await env.KV.put(
-      `pm:bridge:${hash}`,
-      JSON.stringify({ userId: user.id, createdAt: Math.floor(Date.now() / 1000) }),
-      { expirationTtl: BRIDGE_TTL },
-    );
-  } catch {
-    throw new ApiError(503, '桥接服务暂时不可用，请稍后再试', 'KV_FAIL');
+    await env.DB.prepare(
+      'INSERT INTO bridge_keys (key_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)',
+    )
+      .bind(hash, user.id, now, now + BRIDGE_TTL)
+      .run();
+    // 顺手清理过期超过 1 小时的旧记录（避免表膨胀）
+    await env.DB.prepare('DELETE FROM bridge_keys WHERE expires_at < ?').bind(now - 3600).run();
+  } catch (e) {
+    console.error('[vaimod-pm] bridge insert failed:', String((e && e.message) || e));
+    throw new ApiError(503, '一键登录服务暂时不可用，请稍后再试', 'BRIDGE_FAIL');
   }
   const origin = String(env.MAIN_SITE_ORIGIN || 'https://vaimod.pages.dev').replace(/\/+$/, '');
   await audit(env, request, user.id, 'auth.bridge_create', 'user', user.id, '');
@@ -387,25 +392,36 @@ export async function bridgeExchange(ctx) {
     throw new ApiError(400, '登录凭据无效', 'BAD_KEY');
   }
   const hash = await sha256Hex(key);
-  let payload = null;
+  const now = Math.floor(Date.now() / 1000);
+  let rec = null;
   try {
-    payload = await env.KV.get(`pm:bridge:${hash}`, 'json');
-  } catch {
-    payload = null;
+    rec = await env.DB.prepare('SELECT * FROM bridge_keys WHERE key_hash = ?').bind(hash).first();
+  } catch (e) {
+    console.error('[vaimod-pm] bridge select failed:', String((e && e.message) || e));
+    throw new ApiError(503, '一键登录服务暂时不可用，请稍后再试', 'BRIDGE_FAIL');
   }
-  if (!payload || typeof payload.userId !== 'string') {
+  if (!rec || Number(rec.expires_at) <= now) {
     throw new ApiError(400, '登录凭据已失效，请回到管理后台重新发起', 'KEY_INVALID');
   }
+  // 原子占用（used_at IS NULL 条件更新），并发请求只有一个能成功 → 单次有效
+  let used = null;
   try {
-    await env.KV.delete(`pm:bridge:${hash}`);
-  } catch {
-    /* ignore：先删后建，保证单次有效 */
+    used = await env.DB.prepare('UPDATE bridge_keys SET used_at = ? WHERE key_hash = ? AND used_at IS NULL')
+      .bind(now, hash)
+      .run();
+  } catch (e) {
+    console.error('[vaimod-pm] bridge consume failed:', String((e && e.message) || e));
+    throw new ApiError(503, '一键登录服务暂时不可用，请稍后再试', 'BRIDGE_FAIL');
   }
-  const row = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(payload.userId).first();
+  if (!used || !used.meta || Number(used.meta.changes || 0) < 1) {
+    throw new ApiError(400, '登录凭据已失效，请回到管理后台重新发起', 'KEY_INVALID');
+  }
+  const row = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(rec.user_id).first();
   if (!row) throw new ApiError(401, '账号不存在', 'NO_USER');
   if (Number(row.banned) === 1) {
     throw new ApiError(403, '账号已被封禁，无法一键登录', 'BANNED');
   }
+  await env.DB.prepare('DELETE FROM bridge_keys WHERE key_hash = ?').bind(hash).run().catch(() => {});
   const sess = await createSession(env, request, row);
   await audit(env, request, row.id, 'auth.bridge_login', 'user', row.id, '');
   return json({ ok: true, user: publicUser(row) }, 200, {
