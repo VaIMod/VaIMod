@@ -107,6 +107,10 @@ export async function handleApi(ctx) {
       } else if (seg[1] === 'bridge' && seg[2] === 'exchange' && seg.length === 3) {
         if (method !== 'POST') return methodNotAllowed();
         res = await authRoutes.bridgeExchange(ctx);
+      } else if (seg[1] === 'bridge-exchange' && seg.length === 2) {
+        // 兼容旧版前端缓存（曾误写为 /auth/bridge-exchange）
+        if (method !== 'POST') return methodNotAllowed();
+        res = await authRoutes.bridgeExchange(ctx);
       } else {
         res = fail(404, '接口不存在', 'NOT_FOUND');
       }

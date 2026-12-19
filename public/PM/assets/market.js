@@ -2426,14 +2426,14 @@ async function tryBridgeLogin() {
     /* ignore */
   }
   try {
-    const data = await api('/auth/bridge-exchange', { method: 'POST', body: { key } });
+    const data = await api('/auth/bridge/exchange', { method: 'POST', body: { key } });
     if (data && data.user) {
       toast(`已通过管理后台一键登录，${data.user.displayName || data.user.username}`);
       return data.user;
     }
     return null;
-  } catch {
-    toast('一键登录凭据已失效，请回到管理后台重新发起', 'err');
+  } catch (err) {
+    toast(`一键登录失败：${err && err.message ? err.message : '请回到管理后台重新发起'}`, 'err');
     return null;
   }
 }
