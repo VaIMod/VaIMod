@@ -59,7 +59,6 @@ const state = {
 
 const els = {
   authArea: $('authArea'),
-  annBanner: $('annBanner'),
   searchForm: $('searchForm'),
   searchInput: $('searchInput'),
   statsRow: $('statsRow'),
@@ -125,47 +124,16 @@ function readDismissedAnn() {
   }
 }
 
+/** 顶部公告条已下线：公告只在「公告」导航项上以小圆点提示，避免在导航下方出现突兀的横条 */
 function renderAnnouncement() {
-  const box = els.annBanner;
-  if (!box) return;
   const a = state.meta && state.meta.announcement;
-  clear(box);
-  if (!a) {
-    box.hidden = true;
-    return;
-  }
+  const link = document.querySelector('.pm-nav a[href="/PM/announcements/"]');
+  if (!link) return;
   const dismissed = readDismissedAnn();
-  if (dismissed.includes(a.id)) {
-    box.hidden = true;
-    return;
-  }
-  box.hidden = false;
-  box.className = `pm-ann pm-ann-${a.kind || 'info'}`;
-  const text = el('div', { class: 'pm-ann-text' });
-  text.append(el('strong', { text: a.title }));
-  if (a.content) text.append(el('span', { text: a.content }));
-  const close = el('button', { type: 'button', class: 'pm-ann-close', 'aria-label': '关闭公告' }, '×');
-  close.addEventListener('click', () => {
-    const next = [...new Set([...dismissed, a.id])].slice(-20);
-    try {
-      localStorage.setItem(ANN_KEY, JSON.stringify(next));
-    } catch {
-      /* ignore */
-    }
-    box.hidden = true;
-  });
-  box.append(el('span', { class: 'pm-ann-dot', 'aria-hidden': 'true' }));
-  if (a.image) {
-    const thumb = el('img', { class: 'pm-ann-thumb', alt: '', src: mediaUrl(a.image) });
-    thumb.loading = 'lazy';
-    thumb.referrerPolicy = 'no-referrer';
-    box.appendChild(thumb);
-  }
-  box.append(
-    text,
-    el('a', { class: 'pm-ann-more', href: '/PM/announcements/' }, '全部公告'),
-    close,
-  );
+  const has = !!a && !dismissed.includes(a.id);
+  link.classList.toggle('pm-nav-new', has);
+  link.setAttribute('title', has && a ? '最新公告：' + a.title : '公告');
+  link.setAttribute('aria-label', has && a ? '公告（有新公告）' : '公告');
 }
 
 // ---------------- 登录 / 注册 ----------------
