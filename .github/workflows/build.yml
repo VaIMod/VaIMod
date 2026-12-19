@@ -135,6 +135,24 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy dist --project-name=vaimod --branch=main --commit-hash=${{ github.sha }}
 
+      # v56：独立管理后台（vmacp.pages.dev），跨站调用主站 API 走 Bearer 令牌
+      - name: Ensure vmacp Pages project
+        if: steps.cf.outputs.ready == 'true'
+        continue-on-error: true
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages project create vmacp --production-branch=main
+
+      - name: Deploy standalone admin (vmacp)
+        if: steps.cf.outputs.ready == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy vmacp --project-name=vmacp --branch=main --commit-hash=${{ github.sha }}
+
   # 部署到 GitHub Pages（需在仓库 Settings → Pages 中把 Source 设为 GitHub Actions）
   # ⛔ 只在 main 上部署：github-pages 环境的部署保护策略只认分支（deployment-branch-policies
   #    不覆盖 tag），tag 触发的部署会被环境规则直接拒绝（"not allowed to deploy"）。
