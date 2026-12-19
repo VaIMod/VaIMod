@@ -84,6 +84,8 @@
     <a href="#review">自管 / 审核 / 后台</a>
     <a href="#media">媒体库与多库</a>
     <a href="#announce">公告</a>
+    <a href="#banner">首页 Banner</a>
+    <a href="#ops">状态站与 QQ 机器人</a>
     <a href="#faq">常见问题</a>
   </nav>
 
@@ -295,17 +297,6 @@
 
   <section id="review" class="doc-sec">
     <h2>9. 开发者自管、审核与管理后台</h2>
-    <ul>
-      <li><b>审核</b>：管理员在审核台「插件审核」查看源码、扫描报告、截图与历史版本，可执行通过并上线、驳回（必填原因）、下架、重新上架。</li>
-      <li><b>屏蔽审核 / 回收站</b>：管理员可将违规插件「屏蔽审核」（必填原因），插件立即从集市与下载接口隐藏并进入回收站；可在「屏蔽回收站」筛选查看并一键恢复，操作均写入审计日志。</li>
-      <li><b>插件信息管理</b>：管理员可直接编辑插件名称、简介、分类、标签、链接与介绍，也可彻底删除从未上线过的插件。</li>
-      <li><b>评价系统</b>：登录用户可在插件详情页打 1–5 星并撰写评价（每人对每个插件一条，可修改 / 删除）；插件作者与管理员可以回复评价；管理员可在审核台「评价管理」按评分 / 关键词筛选并删除违规评价，评分自动重算。</li>
-      <li><b>公开主页</b>：点击插件卡片作者名可查看公开主页（角色、勋章、已上线插件）。</li>
-    </ul>
-  </section>
-
-  <section id="review" class="doc-sec">
-    <h2>9. 开发者自管、审核与管理后台</h2>
     <h3>开发者自管（集市「我的插件」）</h3>
     <ul>
       <li><b>下架</b>：已上线插件可一键下架（<code>unlisted=1</code>，不改 <code>status</code>），公开列表、详情页、下载与计数接口全部隐藏并清理缓存；下架不扣空间。</li>
@@ -363,8 +354,26 @@
     <p>公告由管理员在管理后台「公告管理」发布，可设置类型（通知 / 好消息 / 重要提醒）、启用状态与过期时间；过期或停用的公告不会出现在公告页与横幅中。</p>
   </section>
 
+  <section id="banner" class="doc-sec">
+    <h2>12. 官网首页 Banner 与公告配图</h2>
+    <ul>
+      <li><b>首页滚动 Banner</b>：管理员在后台「首页 Banner」新建，可上传图片、填写标题 / 副标题 / 跳转链接并排序；官网首页顶部自动轮播（6 秒切换，悬停暂停）。图片走媒体库（<code>DB_MEDIA</code> + <code>KV_MEDIA</code>），公开接口 <code>GET /PM/api/banners</code>。</li>
+      <li><b>公告配图</b>：公告支持上传配图与跳转链接；集市顶部公告条显示小图缩略图，公告页显示大图与「查看详情」按钮。</li>
+      <li><b>顶部公告条</b>：集市顶部只展示最新一条生效公告，可关闭（本地记忆），「全部公告」进入独立公告页 <code>/PM/announcements/</code>。</li>
+    </ul>
+  </section>
+
+  <section id="ops" class="doc-sec">
+    <h2>13. 状态站与官方 QQ 机器人</h2>
+    <ul>
+      <li><b>状态站</b>：<a class="pm-link" href="https://vmrts.pages.dev/" target="_blank" rel="noopener">https://vmrts.pages.dev/</a> 展示官网 / 集市 / API / 后台 / 脚本 / 文档的可用性与延迟（每 30 秒刷新，无人机验证）。机器人与脚本用的接口：<code>/api/status</code>（全量）、<code>/api/ping</code>（敲门查询）、<code>/api/status-text</code>（纯文本）。</li>
+      <li><b>官方 QQ 机器人</b>：源码在仓库 <code>qq-bot/</code>，通过 QQ 开放平台 Gateway 接收消息，支持 <code>/rts</code> <code>/RTS</code> <code>/状态</code>（查询服务状态）、<code>/公告</code>、<code>/版本</code>、<code>/统计</code>、<code>/可用率</code>、<code>/ping</code>、<code>/帮助</code>；零依赖，Node ≥ 18 即可常驻运行。</li>
+      <li><b>人机验证</b>：主站与独立后台各用一套 Turnstile 组件（主站 <code>action=auth</code>、后台 <code>action=admin_login</code>），验证通过后 <b>30 分钟内同一账号免重复验证</b>（服务端 KV 宽免）。</li>
+    </ul>
+  </section>
+
   <section id="faq" class="doc-sec">
-    <h2>12. 常见问题</h2>
+    <h2>14. 常见问题</h2>
     <h3>提交时提示「插件 id 已被占用」？</h3>
     <p><code>id</code> 在全局范围内唯一（包含所有已上线 / 待审核插件），请更换一个新的 <code>id</code>。</p>
     <h3>上传提示「压缩后超过限制」？</h3>

@@ -70,3 +70,16 @@ sudo journalctl -u vaimod-qqbot -f
 
 - AppSecret 属于凭据：只放环境变量或 systemd 的 `EnvironmentFile`，**不要写进仓库或日志**。
 - 机器人只做「被动应答」，不主动推送、不执行任何来自消息内容的指令（避免被当成命令注入通道）。
+
+## 网络受限环境的代理提示
+
+若本机/服务器需要通过 HTTP(S) 代理访问外网（QQ 开放平台、状态接口），Node 18–22 的 `fetch` 默认**不读取** `HTTPS_PROXY` 环境变量：
+
+```bash
+# Node 22.15+ / 24+ 支持环境变量代理
+NODE_USE_ENV_PROXY=1 HTTPS_PROXY=http://127.0.0.1:7890 node index.js
+# 或者显式指定全局代理（undici）
+node --import ./proxy-setup.mjs index.js
+```
+
+在能直连公网的环境（常见 VPS / 家里宽带）无需任何额外配置。
