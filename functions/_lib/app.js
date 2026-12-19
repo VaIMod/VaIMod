@@ -30,12 +30,12 @@ export async function handleApi(ctx) {
 
   const cors = corsHeadersFor(request, env);
 
-  // 独立管理后台来源（vmacp.pages.dev）：除登录/注册外，所有接口（含 GET 读取）都必须携带 Bearer 令牌，
+  // 独立管理后台来源（vmacp.pages.dev）：除登录/注册与公开 meta 外，所有接口（含 GET 读取）都必须携带 Bearer 令牌，
   // 不依赖 Cookie，避免跨站携带凭证读取管理数据。
   if (method !== 'OPTIONS' && isAdminOrigin(request.headers.get('Origin') || '', env)) {
     const cleanPath = url.pathname.replace(/\/+$/, '');
-    const isLoginPath = /^\/PM\/api\/auth\/(login|register)$/i.test(cleanPath);
-    if (!isLoginPath && !getBearerToken(request)) {
+    const isPublicPath = /^\/PM\/api\/(meta|auth\/(login|register))$/i.test(cleanPath);
+    if (!isPublicPath && !getBearerToken(request)) {
       return withHeaders(fail(403, '管理后台请求缺少访问令牌', 'TOKEN_REQUIRED'), cors);
     }
   }
@@ -107,6 +107,9 @@ export async function handleApi(ctx) {
     } else if (seg[0] === 'announcements' && seg.length === 1) {
       if (method !== 'GET') return methodNotAllowed();
       res = await pluginRoutes.listAnnouncementsPublic(ctx);
+    } else if (seg[0] === 'banners' && seg.length === 1) {
+      if (method !== 'GET') return methodNotAllowed();
+      res = await pluginRoutes.listBannersPublic(ctx);
     } else if (seg[0] === 'plugins') {
       if (seg.length === 1) {
         if (method !== 'GET') return methodNotAllowed();
@@ -210,11 +213,20 @@ export async function handleApi(ctx) {
         if (method !== 'DELETE') return methodNotAllowed();
         res = await adminRoutes.deleteReview(ctx, seg[2]);
       } else if (seg[1] === 'media' && seg.length === 2) {
-        if (method !== 'GET') return methodNotAllowed();
-        res = await adminRoutes.listMedia(ctx);
+        if (method === 'GET') res = await adminRoutes.listMedia(ctx);
+        else if (method === 'POST') res = await adminRoutes.uploadAdminMedia(ctx);
+        else return methodNotAllowed();
       } else if (seg[1] === 'media' && seg.length === 3) {
         if (method !== 'DELETE') return methodNotAllowed();
         res = await adminRoutes.deleteMedia(ctx, seg[2]);
+      } else if (seg[1] === 'banners' && seg.length === 2) {
+        if (method === 'GET') res = await adminRoutes.listBanners(ctx);
+        else if (method === 'POST') res = await adminRoutes.createBanner(ctx);
+        else return methodNotAllowed();
+      } else if (seg[1] === 'banners' && seg.length === 3) {
+        if (method === 'PATCH' || method === 'PUT') res = await adminRoutes.updateBanner(ctx, seg[2]);
+        else if (method === 'DELETE') res = await adminRoutes.deleteBanner(ctx, seg[2]);
+        else return methodNotAllowed();
       } else if (seg[1] === 'announcements' && seg.length === 2) {
         if (method === 'GET') res = await adminRoutes.listAnnouncements(ctx);
         else if (method === 'POST') res = await adminRoutes.createAnnouncement(ctx);

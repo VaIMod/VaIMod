@@ -115,6 +115,14 @@
       deviceCode = info.deviceCode;
       deviceExpires = Date.now() + info.expiresIn * 1000;
       device = { phase: 'waiting', userCode: info.userCode, verificationUri: info.verificationUri, error: '' };
+      // 拿到授权地址后直接打开授权页（不再先开 about:blank 再改地址：旧做法在部分浏览器 / 宿主里
+      // 会卡在空白页，用户还得再点一次「打开授权页面」）。此时仍在点击的瞬态激活窗口内，
+      // 浏览器允许一次 window.open；若被拦截，界面保留「打开授权页面」按钮兜底。
+      try {
+        window.open(info.verificationUri, '_blank', 'noopener,noreferrer');
+      } catch {
+        /* 弹窗被拦截时由下方按钮兜底 */
+      }
       const tick = async () => {
         if (!deviceCode) return;
         if (Date.now() > deviceExpires) {
@@ -2118,7 +2126,9 @@
               </div>
             {:else if device.phase === 'waiting' || device.phase === 'loading'}
               <p class="svp-authgate-desc">
-                {device.phase === 'loading' ? '正在获取授权码…' : '在打开的授权页面中登录并确认下方授权码。'}
+                {device.phase === 'loading'
+                  ? '正在获取授权码并打开授权页面…'
+                  : '已尝试在新标签页打开授权页面；若未自动打开，请点击下方按钮，登录并确认下方授权码。'}
               </p>
               {#if device.userCode}
                 <div class="svp-authgate-code" aria-label="设备授权码">{device.userCode}</div>
@@ -2143,7 +2153,7 @@
                 <button class="svp-btn svp-authgate-btn-primary" onclick={startDeviceLogin}>浏览器登录</button>
                 <a class="svp-btn svp-authgate-btn-ghost" href="https://vaimod.pages.dev/PM/" target="_blank" rel="noopener noreferrer">官网 / 注册</a>
               </div>
-              <p class="svp-authgate-foot">点击「浏览器登录」会打开授权页面，确认后自动返回。</p>
+              <p class="svp-authgate-foot">点击「浏览器登录」会直接打开授权页面，确认后自动返回。</p>
             {/if}
           </div>
         {:else}

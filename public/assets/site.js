@@ -146,6 +146,138 @@
               });
   });
 
+  // ---- 首页滚动 Banner（后台「首页 Banner 管理」配置）----
+  (function initHeroBanner() {
+    var box = document.getElementById('heroBanner');
+    if (!box || !window.fetch) return;
+    function bannerImg(ref) {
+      var v = String(ref || '').trim();
+      if (!v) return '';
+      if (/^https?:\/\//i.test(v)) return v;
+      if (v.indexOf('/') === 0) return v;
+      return '/PM/api/media/' + encodeURIComponent(v);
+    }
+    fetch('/PM/api/banners', { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        var items = (data && data.items) || [];
+        if (!items.length) return;
+        box.innerHTML = '';
+        var slides = [];
+        var dots = [];
+        items.forEach(function (it, i) {
+          var slide = document.createElement('a');
+          slide.className = 'hb-slide';
+          if (it.link) {
+            slide.href = it.link;
+            slide.target = '_blank';
+            slide.rel = 'noopener noreferrer';
+          }
+          var img = document.createElement('img');
+          img.className = 'hb-img';
+          img.src = bannerImg(it.image);
+          img.alt = it.title || '';
+          img.loading = i === 0 ? 'eager' : 'lazy';
+          img.referrerPolicy = 'no-referrer';
+          slide.appendChild(img);
+          if (it.title || it.subtitle) {
+            var cap = document.createElement('span');
+            cap.className = 'hb-cap';
+            if (it.title) {
+              var t = document.createElement('strong');
+              t.textContent = it.title;
+              cap.appendChild(t);
+            }
+            if (it.subtitle) {
+              var st = document.createElement('span');
+              st.textContent = it.subtitle;
+              cap.appendChild(st);
+            }
+            slide.appendChild(cap);
+          }
+          slide.addEventListener('click', function (e) {
+            if (!it.link) e.preventDefault();
+          });
+          slides.push(slide);
+          box.appendChild(slide);
+        });
+        var bar = document.createElement('div');
+        bar.className = 'hb-bar';
+        items.forEach(function (it, i) {
+          var dot = document.createElement('button');
+          dot.type = 'button';
+          dot.className = 'hb-dot';
+          dot.setAttribute('aria-label', '第 ' + (i + 1) + ' 张：' + (it.title || 'Banner'));
+          dot.addEventListener('click', function () { go(i, true); });
+          dots.push(dot);
+          bar.appendChild(dot);
+        });
+        if (items.length > 1) box.appendChild(bar);
+        var idx = 0;
+        var timer = null;
+        function go(n, manual) {
+          idx = (n + slides.length) % slides.length;
+          slides.forEach(function (s, i) { s.classList.toggle('on', i === idx); });
+          dots.forEach(function (d, i) { d.classList.toggle('on', i === idx); });
+          if (manual) restart();
+        }
+        function restart() {
+          clearInterval(timer);
+          if (slides.length < 2) return;
+          timer = setInterval(function () { go(idx + 1); }, 6000);
+        }
+        box.addEventListener('mouseenter', function () { clearInterval(timer); });
+        box.addEventListener('mouseleave', restart);
+        go(0);
+        restart();
+        box.hidden = false;
+      })
+      .catch(function () { /* 没有 Banner 就保持隐藏 */ });
+  })();
+
+  // ---- 响应式导航：≤1000px 收纳为下拉菜单，顶栏保持单行不换行 ----
+  (function initSiteNav() {
+    var header = document.querySelector('header.top');
+    if (!header) return;
+    var nav = header.querySelector('nav');
+    if (!nav) return;
+    if (!nav.id) nav.id = 'primaryNav';
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'nav-toggle';
+    btn.setAttribute('aria-label', '打开导航菜单');
+    btn.setAttribute('aria-controls', nav.id);
+    btn.setAttribute('aria-expanded', 'false');
+    btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';
+    header.classList.add('nav-ready');
+    header.appendChild(btn);
+    function setOpen(open) {
+      header.classList.toggle('nav-open', open);
+      btn.setAttribute('aria-expanded', String(open));
+      btn.setAttribute('aria-label', open ? '关闭导航菜单' : '打开导航菜单');
+    }
+    btn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      setOpen(!header.classList.contains('nav-open'));
+    });
+    nav.addEventListener('click', function (e) {
+      var t = e.target;
+      if (t && t.closest && t.closest('a')) setOpen(false);
+    });
+    document.addEventListener('click', function (e) {
+      if (header.classList.contains('nav-open') && !header.contains(e.target)) setOpen(false);
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && header.classList.contains('nav-open')) {
+        setOpen(false);
+        btn.focus();
+      }
+    });
+    window.addEventListener('resize', function () {
+      if (window.innerWidth > 1000 && header.classList.contains('nav-open')) setOpen(false);
+    });
+  })();
+
   // ---- 主站登录状态（同源 Cookie 调用 /PM/api/auth/me）----
   (function initSiteAuth() {
     var tools = document.querySelector('header.top .hdr-tools');

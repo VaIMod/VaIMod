@@ -50,3 +50,7 @@ Thumbs.db
 .tmp-wrangler*
 .tmp/
 /.tmp-shots/
+
+# QQ 机器人本地密钥（只提交 .env.example）
+qq-bot/.env
+qq-bot/.env.local

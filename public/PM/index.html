@@ -9,7 +9,7 @@
 <meta name="color-scheme" content="dark light">
 <link rel="icon" type="image/svg+xml" href="/assets/logo.svg">
 <script src="../assets/theme-init.js"></script>
-<link rel="stylesheet" href="./assets/pm.css?v=56">
+<link rel="stylesheet" href="./assets/pm.css?v=57">
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
 </head>
 <body>
@@ -35,7 +35,7 @@
   </div>
 </header>
 
-<div id="annBanner" class="pm-ann" role="status" hidden></div>
+<div class="pm-wrap pm-ann-wrap"><div id="annBanner" class="pm-ann" role="status" hidden></div></div>
 
 <main>
   <section class="pm-hero">
@@ -198,6 +198,7 @@
       <a href="/PM/docs/">制作文档</a>
       <a href="/PM/tutorial/">制作教程</a>
       <a href="https://vaimod.pages.dev/">返回官网</a>
+      <a href="https://vmrts.pages.dev/">服务状态</a>
     </span>
   </div>
 </footer>
@@ -214,6 +215,7 @@
     <div class="pm-turnstile-wrap">
       <div id="turnstileBox" class="pm-turnstile" aria-label="人机验证"></div>
       <span id="turnstileState" class="pm-turnstile-hint">正在加载人机验证…</span>
+      <button type="button" id="turnstileRetry" class="pm-btn pm-btn-sm pm-btn-ghost" hidden>重新加载人机验证</button>
     </div>
     <form id="loginForm" class="pm-form" autocomplete="on" novalidate>
       <label class="pm-field"><span>用户名或邮箱</span><input name="username" id="loginUsername" autocomplete="username" required maxlength="190"></label>
@@ -272,6 +274,6 @@
   </div>
 </dialog>
 
-<script type="module" src="./assets/market.js?v=56"></script>
+<script type="module" src="./assets/market.js?v=57"></script>
 </body>
 </html>

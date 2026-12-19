@@ -33,9 +33,22 @@ jobs:
           TARGET_SITEKEYS: '0x4AAAAAAG14P2u_lI1qZs7j,0x4AAAAAAG3PVqO4XKjlX1OZ'
         run: |
           set -euo pipefail
-          API="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT}/challenges/turnstile/widgets"
+          BASE="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT}/challenges"
           auth=(-H "Authorization: Bearer ${CF_TOKEN}")
-          curl -sS "$API" "${auth[@]}" > /tmp/widgets.json
+          # Cloudflare 的组件列表路径在不同版本里有两个写法，两个都试
+          curl -sS "$BASE/turnstile/widgets" "${auth[@]}" > /tmp/widgets1.json || true
+          curl -sS "$BASE/widgets" "${auth[@]}" > /tmp/widgets2.json || true
+          python3 - <<'PY'
+          import json
+          for f in ('/tmp/widgets1.json', '/tmp/widgets2.json'):
+              try:
+                  d = json.load(open(f))
+              except Exception as e:
+                  print(f, 'parse-failed', e)
+                  continue
+              print(f, 'success:', d.get('success'), 'errors:', json.dumps(d.get('errors'), ensure_ascii=False)[:200])
+          PY
+          cp /tmp/widgets2.json /tmp/widgets.json
           echo "=== 组件列表（密钥打码） ==="
           python3 - <<'PY'
           import json
@@ -60,7 +73,7 @@ jobs:
           token = os.environ['CF_TOKEN']
           account = os.environ['CF_ACCOUNT']
           targets = [s.strip() for s in os.environ['TARGET_SITEKEYS'].split(',') if s.strip()]
-          base = f"https://api.cloudflare.com/client/v4/accounts/{account}/challenges/turnstile/widgets"
+          base = f"https://api.cloudflare.com/client/v4/accounts/{account}/challenges/widgets"
 
           def api(method, url, body=None):
               cmd = ['curl', '-sS', '-X', method, url, '-H', f'Authorization: Bearer {token}',

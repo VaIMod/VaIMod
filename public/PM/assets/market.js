@@ -92,6 +92,7 @@ const els = {
   loginForm: $('loginForm'),
   registerForm: $('registerForm'),
   turnstileBox: $('turnstileBox'),
+  turnstileRetry: $('turnstileRetry'),
   pluginDetail: $('pluginDetail'),
   deviceDialog: $('deviceDialog'),
   deviceBody: $('deviceBody'),
@@ -153,8 +154,14 @@ function renderAnnouncement() {
     }
     box.hidden = true;
   });
+  box.append(el('span', { class: 'pm-ann-dot', 'aria-hidden': 'true' }));
+  if (a.image) {
+    const thumb = el('img', { class: 'pm-ann-thumb', alt: '', src: mediaUrl(a.image) });
+    thumb.loading = 'lazy';
+    thumb.referrerPolicy = 'no-referrer';
+    box.appendChild(thumb);
+  }
   box.append(
-    el('span', { class: 'pm-ann-dot', 'aria-hidden': 'true' }),
     text,
     el('a', { class: 'pm-ann-more', href: '/PM/announcements/' }, '全部公告'),
     close,
@@ -220,6 +227,14 @@ function setTurnstileState(text, kind = '') {
   box.className = 'pm-turnstile-hint' + (kind ? ' ' + kind : '');
 }
 
+function retryTurnstile() {
+  if (els.turnstileRetry) els.turnstileRetry.hidden = true;
+  state.tsWidget = null;
+  state.tsMounting = false;
+  clearTimeout(state.tsTimer);
+  mountTurnstile();
+}
+
 function resetTurnstile() {
   state.tsToken = '';
   if (state.tsWidget !== null && window.turnstile) {
@@ -278,9 +293,11 @@ function mountTurnstile() {
       setTurnstileState('正在验证…');
       state.tsWidget = window.turnstile.render(els.turnstileBox, {
         sitekey: siteKey,
+        action: 'auth',
         theme: currentTheme(),
         size: 'flexible',
         appearance: 'interaction-only',
+        'refresh-expired': 'auto',
         callback: (token) => {
           state.tsToken = token;
           setAuthError('');
@@ -296,7 +313,8 @@ function mountTurnstile() {
         },
         'error-callback': () => {
           state.tsToken = '';
-          setTurnstileState('人机验证加载失败，请刷新重试', 'err');
+          setTurnstileState('人机验证加载失败，请点击「重新加载人机验证」', 'err');
+          if (els.turnstileRetry) els.turnstileRetry.hidden = false;
         },
       });
     } catch {
@@ -460,10 +478,7 @@ async function onLoginSubmit(e) {
     setAuthError('请输入账号和密码');
     return;
   }
-  if (!state.tsToken) {
-    setAuthError('请先完成上方人机验证');
-    return;
-  }
+  // 不再硬性拦截：服务端会判定是否命中「30 分钟内免重复验证」，未命中才返回需要验证
   const btn = $('loginBtn');
   btn.disabled = true;
   btn.textContent = '登录中…';
@@ -482,7 +497,8 @@ async function onLoginSubmit(e) {
     if (state.device) renderDevice();
     toast(`欢迎回来，${state.me.displayName || state.me.username}`);
   } catch (err) {
-    setAuthError(err.message || '登录失败', err && err.code === 'BANNED' ? 'pm-banned' : '');
+    const noTs = err && ['TURNSTILE_MISSING', 'TURNSTILE_FAIL', 'TURNSTILE_ACTION', 'TURNSTILE_HOST'].includes(err.code);
+    setAuthError(noTs ? '请完成人机验证后重试' : err.message || '登录失败', err && err.code === 'BANNED' ? 'pm-banned' : '');
     resetTurnstile();
   } finally {
     btn.disabled = false;
@@ -494,10 +510,6 @@ async function onRegisterSubmit(e) {
   e.preventDefault();
   const fd = new FormData(els.registerForm);
   setAuthError('');
-  if (!state.tsToken) {
-    setAuthError('请先完成上方人机验证');
-    return;
-  }
   const password = String(fd.get('password') || '');
   if (password !== String(fd.get('confirm') || '')) {
     setAuthError('两次输入的密码不一致');
@@ -530,13 +542,16 @@ async function onRegisterSubmit(e) {
     if (state.device) renderDevice();
     toast(data.firstAdmin ? '注册成功，你已成为首位安全策略管理员' : '注册成功，已自动登录');
   } catch (err) {
-    setAuthError(err.message || '注册失败');
+    const noTs = err && ['TURNSTILE_MISSING', 'TURNSTILE_FAIL', 'TURNSTILE_ACTION', 'TURNSTILE_HOST'].includes(err.code);
+    setAuthError(noTs ? '请完成人机验证后重试' : err.message || '注册失败');
     resetTurnstile();
   } finally {
     btn.disabled = false;
     btn.textContent = '注册并登录';
   }
 }
+
+if (els.turnstileRetry) els.turnstileRetry.addEventListener('click', retryTurnstile);
 
 els.loginForm.addEventListener('submit', onLoginSubmit);
 els.registerForm.addEventListener('submit', onRegisterSubmit);
@@ -1643,8 +1658,11 @@ function mediaById(id) {
 }
 
 function mediaUrl(id) {
-  const m = mediaById(id);
-  return m ? m.url : `${API}/media/${encodeURIComponent(id)}`;
+  const v = String(id || '').trim();
+  if (!v) return '';
+  if (/^https?:\/\//i.test(v) || v.startsWith('/')) return v;
+  const m = mediaById(v);
+  return m ? m.url : `${API}/media/${encodeURIComponent(v)}`;
 }
 
 async function loadMedia() {

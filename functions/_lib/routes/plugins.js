@@ -62,7 +62,7 @@ export async function meta(ctx) {
     const now = Math.floor(Date.now() / 1000);
     const a = await mainDb(env)
       .prepare(
-        `SELECT id, title, content, kind, created_at FROM announcements
+        `SELECT id, title, content, kind, created_at, image, link FROM announcements
          WHERE active = 1 AND (expires_at IS NULL OR expires_at > ?)
          ORDER BY created_at DESC LIMIT 1`,
       )
@@ -74,6 +74,8 @@ export async function meta(ctx) {
         title: a.title,
         content: a.content || '',
         kind: ['info', 'warn', 'success'].includes(a.kind) ? a.kind : 'info',
+        image: a.image || '',
+        link: a.link || '',
         createdAt: a.created_at,
       };
     }
@@ -84,6 +86,7 @@ export async function meta(ctx) {
     {
       ok: true,
       siteKey: env.TURNSTILE_SITE_KEY || '',
+      adminSiteKey: env.TURNSTILE_SITE_KEY_ADMIN || '',
       registrationOpen: true,
       categories: CATEGORIES,
       licenses: LICENSE_OPTIONS,
@@ -115,7 +118,7 @@ export async function listAnnouncementsPublic(ctx) {
     total = Number(totalRow?.n || 0);
     const rows = await db
       .prepare(
-        `SELECT id, title, content, kind, created_at, expires_at FROM announcements
+        `SELECT id, title, content, kind, created_at, expires_at, image, link FROM announcements
          WHERE active = 1 AND (expires_at IS NULL OR expires_at > ?)
          ORDER BY created_at DESC LIMIT ? OFFSET ?`,
       )
@@ -126,6 +129,8 @@ export async function listAnnouncementsPublic(ctx) {
       title: a.title,
       content: a.content || '',
       kind: ['info', 'warn', 'success'].includes(a.kind) ? a.kind : 'info',
+      image: a.image || '',
+      link: a.link || '',
       createdAt: a.created_at,
       expiresAt: a.expires_at || null,
     }));
@@ -133,6 +138,31 @@ export async function listAnnouncementsPublic(ctx) {
     items = [];
   }
   return json({ ok: true, items, total, page, limit }, 200, { ...CORS_PUBLIC, 'Cache-Control': 'public, max-age=20' });
+}
+
+// ---------------- 公开：官网首页滚动 Banner ----------------
+
+export async function listBannersPublic(ctx) {
+  const { env, request } = ctx;
+  await rateLimit(env, request, 'public-banners', 120, 60);
+  let items = [];
+  try {
+    const rows = await mainDb(env)
+      .prepare('SELECT id, title, subtitle, image, link, sort, created_at FROM banners WHERE active = 1 ORDER BY sort ASC, created_at DESC LIMIT 10')
+      .all();
+    items = (rows.results || []).map((b) => ({
+      id: b.id,
+      title: b.title || '',
+      subtitle: b.subtitle || '',
+      image: b.image || '',
+      link: b.link || '',
+      sort: Number(b.sort || 0),
+      createdAt: b.created_at,
+    }));
+  } catch {
+    items = [];
+  }
+  return json({ ok: true, items }, 200, { ...CORS_PUBLIC, 'Cache-Control': 'public, max-age=30' });
 }
 
 // ---------------- 公开：插件列表 / 详情 / 下载 / 公开资料 ----------------

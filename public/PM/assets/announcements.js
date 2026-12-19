@@ -35,7 +35,28 @@ function renderItem(a) {
     makeEl('h2', 'pm-annpage-title', a.title || '未命名公告'),
   );
   item.appendChild(head);
+  if (a.image) {
+    const src = /^https?:\/\//i.test(a.image) || a.image.startsWith('/')
+      ? a.image
+      : `${API}/media/${encodeURIComponent(a.image)}`;
+    const img = document.createElement('img');
+    img.className = 'pm-annpage-img';
+    img.src = src;
+    img.alt = '';
+    img.loading = 'lazy';
+    img.referrerPolicy = 'no-referrer';
+    item.appendChild(img);
+  }
   if (a.content) item.appendChild(makeEl('div', 'pm-annpage-content', a.content));
+  if (a.link) {
+    const link = document.createElement('a');
+    link.className = 'pm-btn pm-btn-sm pm-btn-ghost pm-annpage-link';
+    link.href = a.link;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = '查看详情 →';
+    item.appendChild(link);
+  }
   const meta = makeEl('div', 'pm-annpage-meta');
   meta.appendChild(makeEl('span', '', `发布时间：${fmtTime(a.createdAt)}`));
   if (a.expiresAt) meta.appendChild(makeEl('span', '', `有效期至：${fmtTime(a.expiresAt)}`));

@@ -9,6 +9,9 @@ import {
   readMediaMeta,
   deleteMediaRow,
   mediaUsage,
+  decodeDataUrl,
+  writeMediaBytes,
+  digestBytes,
   MEDIA_MAX_BYTES,
   MEDIA_MAX_PER_USER,
   MEDIA_MAX_BYTES_PER_USER,
@@ -1060,10 +1063,30 @@ function publicAnnouncement(row) {
     title: row.title,
     content: row.content || '',
     kind: ['info', 'warn', 'success'].includes(row.kind) ? row.kind : 'info',
+    image: row.image || '',
+    link: row.link || '',
     active: !!row.active,
     createdAt: row.created_at,
     expiresAt: row.expires_at || null,
   };
+}
+
+/** 图片字段：允许媒体 id（md_xxx）或外链 https 图片；链接允许 http(s) 或站内相对路径 */
+function validateImageRef(v, label = '图片') {
+  const s = cleanString(v ?? '', 300);
+  if (!s) return '';
+  if (/^md_[A-Za-z0-9_-]{6,40}$/.test(s)) return s;
+  if (/^https:\/\//i.test(s)) return s;
+  if (/^\/PM\/api\/media\/[A-Za-z0-9_-]+$/.test(s)) return s;
+  throw new ApiError(400, `${label}必须是媒体库 id 或 https 图片地址`, 'BAD_IMAGE_REF');
+}
+
+function validateLinkRef(v) {
+  const s = cleanString(v ?? '', 500);
+  if (!s) return '';
+  if (/^https?:\/\//i.test(s)) return s;
+  if (s.startsWith('/') && !s.startsWith('//')) return s;
+  throw new ApiError(400, '跳转链接必须是 http(s) 地址或站内路径', 'BAD_LINK_REF');
 }
 
 function validateAnnouncement(body, { partial = false } = {}) {
@@ -1079,6 +1102,8 @@ function validateAnnouncement(body, { partial = false } = {}) {
     out.kind = ['info', 'warn', 'success'].includes(kind) ? kind : 'info';
   }
   if (!partial || body.active !== undefined) out.active = body.active === false || body.active === 0 ? 0 : 1;
+  if (!partial || body.image !== undefined) out.image = validateImageRef(body.image);
+  if (!partial || body.link !== undefined) out.link = validateLinkRef(body.link);
   if (body.expiresAt !== undefined) {
     if (body.expiresAt === null || body.expiresAt === '' || body.expiresAt === 0) out.expires_at = null;
     else {
@@ -1107,8 +1132,19 @@ export async function createAnnouncement(ctx) {
   const id = randomId('an_');
   const now = Math.floor(Date.now() / 1000);
   await mainDb(env)
-    .prepare('INSERT INTO announcements (id, title, content, kind, active, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .bind(id, input.title, input.content || '', input.kind || 'info', input.active ?? 1, actor.id, now, input.expires_at ?? null)
+    .prepare('INSERT INTO announcements (id, title, content, kind, image, link, active, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(
+      id,
+      input.title,
+      input.content || '',
+      input.kind || 'info',
+      input.image || '',
+      input.link || '',
+      input.active ?? 1,
+      actor.id,
+      now,
+      input.expires_at ?? null,
+    )
     .run();
   await audit(env, request, actor.id, 'announcement.create', 'announcement', id, input.title);
   const row = await mainDb(env).prepare('SELECT * FROM announcements WHERE id = ?').bind(id).first();
@@ -1147,6 +1183,131 @@ export async function deleteAnnouncement(ctx, id) {
   await mdb.prepare('DELETE FROM announcements WHERE id = ?').bind(id).run();
   await audit(env, request, actor.id, 'announcement.delete', 'announcement', id, row.title);
   return ok({ deleted: true });
+}
+
+// ---------------- 官网首页 Banner ----------------
+
+function publicBanner(row) {
+  return {
+    id: row.id,
+    title: row.title || '',
+    subtitle: row.subtitle || '',
+    image: row.image || '',
+    link: row.link || '',
+    sort: Number(row.sort || 0),
+    active: !!row.active,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function validateBanner(body, { partial = false } = {}) {
+  const out = {};
+  if (!partial || body.title !== undefined) out.title = cleanString(body.title ?? '', 80);
+  if (!partial || body.subtitle !== undefined) out.subtitle = cleanString(body.subtitle ?? '', 200);
+  if (!partial || body.image !== undefined) out.image = validateImageRef(body.image, 'Banner 图片');
+  if (!partial || body.link !== undefined) out.link = validateLinkRef(body.link);
+  if (!partial || body.sort !== undefined) {
+    const n = Number(body.sort ?? 0);
+    out.sort = Number.isFinite(n) ? Math.max(-9999, Math.min(9999, Math.trunc(n))) : 0;
+  }
+  if (!partial || body.active !== undefined) out.active = body.active === false || body.active === 0 ? 0 : 1;
+  return out;
+}
+
+export async function listBanners(ctx) {
+  const { env, request } = ctx;
+  await requireUser(env, request, 'admin');
+  const rows = await mainDb(env).prepare('SELECT * FROM banners ORDER BY sort ASC, created_at DESC LIMIT 100').all();
+  return ok({ items: (rows.results || []).map(publicBanner) });
+}
+
+export async function createBanner(ctx) {
+  const { env, request } = ctx;
+  assertSameSite(request, ctx.url, ctx.env);
+  const { user: actor } = await requireUser(env, request, 'admin', { web: true });
+  await rateLimit(env, request, 'admin-banner', 60, 3600);
+  const body = await readJson(request, 20_000);
+  const input = validateBanner(body);
+  const id = randomId('bn_');
+  const now = Math.floor(Date.now() / 1000);
+  await mainDb(env)
+    .prepare('INSERT INTO banners (id, title, subtitle, image, link, sort, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(id, input.title, input.subtitle, input.image, input.link, input.sort, input.active, now, now)
+    .run();
+  await audit(env, request, actor.id, 'banner.create', 'banner', id, input.title);
+  const row = await mainDb(env).prepare('SELECT * FROM banners WHERE id = ?').bind(id).first();
+  return ok({ banner: publicBanner(row) });
+}
+
+export async function updateBanner(ctx, id) {
+  const { env, request } = ctx;
+  assertSameSite(request, ctx.url, ctx.env);
+  const { user: actor } = await requireUser(env, request, 'admin', { web: true });
+  await rateLimit(env, request, 'admin-banner', 60, 3600);
+  const mdb = mainDb(env);
+  const row = await mdb.prepare('SELECT * FROM banners WHERE id = ?').bind(id).first();
+  if (!row) throw new ApiError(404, 'Banner 不存在', 'NOT_FOUND');
+  const body = await readJson(request, 20_000);
+  const patch = validateBanner(body, { partial: true });
+  const cols = Object.keys(patch);
+  if (!cols.length) throw new ApiError(400, '没有可更新的字段', 'NO_FIELDS');
+  patch.updated_at = Math.floor(Date.now() / 1000);
+  cols.push('updated_at');
+  await mdb
+    .prepare(`UPDATE banners SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`)
+    .bind(...cols.map((c) => patch[c]), id)
+    .run();
+  await audit(env, request, actor.id, 'banner.update', 'banner', id, patch.title || row.title);
+  const fresh = await mdb.prepare('SELECT * FROM banners WHERE id = ?').bind(id).first();
+  return ok({ banner: publicBanner(fresh) });
+}
+
+export async function deleteBanner(ctx, id) {
+  const { env, request } = ctx;
+  assertSameSite(request, ctx.url, ctx.env);
+  const { user: actor } = await requireUser(env, request, 'admin', { web: true });
+  await rateLimit(env, request, 'admin-banner', 60, 3600);
+  const mdb = mainDb(env);
+  const row = await mdb.prepare('SELECT * FROM banners WHERE id = ?').bind(id).first();
+  if (!row) throw new ApiError(404, 'Banner 不存在', 'NOT_FOUND');
+  await mdb.prepare('DELETE FROM banners WHERE id = ?').bind(id).run();
+  await audit(env, request, actor.id, 'banner.delete', 'banner', id, row.title);
+  return ok({ deleted: true });
+}
+
+/** 管理员上传图片（公告 / Banner 用）：写入 DB_MEDIA + KV_MEDIA，返回媒体 id */
+export async function uploadAdminMedia(ctx) {
+  const { env, request } = ctx;
+  assertSameSite(request, ctx.url, ctx.env);
+  const { user: actor } = await requireUser(env, request, 'admin', { web: true });
+  await rateLimit(env, request, 'admin-media-upload', 120, 3600);
+  const body = await readJson(request, 3_000_000);
+  const { mime, bytes } = decodeDataUrl(body.dataUrl);
+  if (!/^image\/(png|jpeg|webp|gif)$/i.test(mime)) {
+    throw new ApiError(400, '仅支持 PNG / JPEG / WebP / GIF 图片', 'BAD_IMAGE');
+  }
+  if (bytes.length > MEDIA_MAX_BYTES) {
+    throw new ApiError(413, `图片不能超过 ${Math.round(MEDIA_MAX_BYTES / 1024)}KB`, 'IMAGE_TOO_LARGE');
+  }
+  const usage = await mediaUsage(env, actor.id);
+  if (usage.count >= MEDIA_MAX_PER_USER) {
+    throw new ApiError(409, `图片数量已达上限（${MEDIA_MAX_PER_USER} 张）`, 'MEDIA_FULL');
+  }
+  if (usage.bytes + bytes.length > MEDIA_MAX_BYTES_PER_USER) {
+    throw new ApiError(409, '图片存储空间已达上限', 'MEDIA_QUOTA');
+  }
+  const id = randomId('md_');
+  const name = cleanString(body.name ?? 'image', 80) || 'image';
+  const kind = MEDIA_KINDS.includes(body.kind) ? body.kind : 'other';
+  const now = Math.floor(Date.now() / 1000);
+  await mediaDb(env)
+    .prepare('INSERT INTO media (id, owner_id, plugin_id, kind, name, mime, size, width, height, sha256, legacy, created_at) VALUES (?, ?, NULL, ?, ?, ?, ?, 0, 0, ?, 0, ?)')
+    .bind(id, actor.id, kind, name, mime, bytes.length, await digestBytes(bytes), now)
+    .run();
+  await writeMediaBytes(env, id, bytes);
+  await audit(env, request, actor.id, 'media.upload', 'media', id, `${name} ${bytes.length}B`);
+  return ok({ id, url: `${ctx.url.origin}/PM/api/media/${id}`, name, size: bytes.length, mime });
 }
 
 // ---------------- 审计日志 ----------------

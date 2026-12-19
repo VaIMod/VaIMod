@@ -18,7 +18,7 @@
 <meta name="twitter:title" content="VaIMod — ccw.site 的变量与云数据面板">
 <meta name="twitter:description" content="VaIMod 是一个装进浏览器的 ccw.site 面板：直接读写变量和云数据，支持还原点、插件和多项防护。脚本在 document-start 注入，通过多个通道获取 VM。">
 <script src="./assets/theme-init.js"></script>
-<link rel="stylesheet" href="./assets/site.css?v=56">
+<link rel="stylesheet" href="./assets/site.css?v=57">
 <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
 </head>
 <body>
@@ -45,6 +45,8 @@
     <div class="right"><span class="pulse" aria-hidden="true"></span>document-start 注入</div>
   </div>
 </header>
+
+<section class="hero-banner" id="heroBanner" aria-label="推荐与公告" hidden></section>
 
 <div class="hero glow" style="padding:clamp(64px,11vh,140px) 0 clamp(48px,8vh,96px)">
   <svg class="hero-logo rv" viewBox="0 0 32 32" aria-hidden="true" style="width:clamp(52px,6vw,68px);height:auto;margin-bottom:30px;display:block">
@@ -353,6 +355,7 @@
       <a href="./security.html">安全体系</a>
       <a href="./install.html">安装</a>
       <a href="https://vaimod.pages.dev/PM/">插件集市</a>
+      <a href="https://vmrts.pages.dev/">服务状态</a>
       <a href="https://github.com/VaIMod/VaIMod">GitHub</a>
     </div>
     <div id="yr"></div>
@@ -361,6 +364,6 @@
 
 </div>
 
-<script src="./assets/site.js?v=56" defer></script>
+<script src="./assets/site.js?v=57" defer></script>
 </body>
 </html>

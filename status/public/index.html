@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VaIMod 状态 — 服务可用性监控</title>
+<meta name="description" content="VaIMod 官网、插件集市、主站 API、管理后台与用户脚本发布的实时可用性状态、延迟与最新公告。">
+<meta name="theme-color" content="#0d1117">
+<meta name="color-scheme" dark>
+<meta name="robots" content="index,follow">
+<link rel="icon" href="/assets/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/style.css?v=1">
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap top-in">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="vlg1" x="0" y="0" x2="1" y2="1"><stop offset="0" stop-color="#4493f8"/><stop offset="1" stop-color="#1f6feb"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#vlg1)"/><path d="M9 10.5 L16 22 L23 10.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="23" cy="10.5" r="2" fill="#fff"/></svg>
+      <span class="bt">Va<b>I</b>Mod 状态</span>
+    </div>
+    <div class="tools">
+      <span id="tick" class="tick">加载中…</span>
+      <button id="refresh" type="button" class="btn-ghost">刷新</button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <div class="badge" id="statusBadge" data-state="unknown">
+      <span class="dot"></span>
+      <span id="statusText">正在检测…</span>
+    </div>
+    <h1 id="headline">VaIMod 服务状态</h1>
+    <p class="sub" id="subline">正在探测官网、集市、API 与后台服务…</p>
+    <div class="metrics" id="metrics"></div>
+  </section>
+
+  <section class="block">
+    <div class="block-head">
+      <h2>服务状态</h2>
+      <span class="hint" id="checkedAt">—</span>
+    </div>
+    <div class="grid" id="services"></div>
+  </section>
+
+  <section class="block" id="annBlock">
+    <div class="block-head">
+      <h2>最新公告</h2>
+      <a class="hint" href="https://vaimod.pages.dev/PM/announcements/" target="_blank" rel="noopener">全部公告 →</a>
+    </div>
+    <div class="anns" id="anns"></div>
+  </section>
+
+  <section class="block">
+    <div class="block-head"><h2>快捷入口</h2></div>
+    <div class="links">
+      <a href="https://vaimod.pages.dev/" target="_blank" rel="noopener">官网</a>
+      <a href="https://vaimod.pages.dev/PM/" target="_blank" rel="noopener">插件集市</a>
+      <a href="https://vaimod.pages.dev/PM/docs/" target="_blank" rel="noopener">制作文档</a>
+      <a href="https://vaimod.pages.dev/install" target="_blank" rel="noopener">安装 VaIMod</a>
+      <a href="https://github.com/VaIMod/VaIMod" target="_blank" rel="noopener">GitHub</a>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap fin">
+    <span>© <span id="yr"></span> · VaIMod 状态页</span>
+    <span class="hint">状态数据每 30 秒刷新一次 · 机器人指令 /rts</span>
+  </div>
+</footer>
+
+<script src="/assets/app.js?v=1" defer></script>
+</body>
+</html>

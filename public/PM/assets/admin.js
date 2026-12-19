@@ -34,6 +34,7 @@ const PAGES = {
   users: { title: '用户管理', sub: '角色、封禁与勋章' },
   medals: { title: '勋章管理', sub: '定义与维护用户勋章' },
   announcements: { title: '公告管理', sub: '集市顶部公告横幅' },
+  banners: { title: '首页 Banner', sub: '官网首页轮播图、标题与跳转链接' },
   audit: { title: '审计日志', sub: '后台敏感操作记录' },
 };
 
@@ -86,6 +87,9 @@ const ACTION_LABELS = {
   'media.upload': '上传媒体',
   'media.delete': '删除自己的媒体',
   'media.remove': '管理员删除媒体',
+  'banner.create': '新建首页 Banner',
+  'banner.update': '编辑首页 Banner',
+  'banner.delete': '删除首页 Banner',
   'announcement.create': '发布公告',
   'announcement.update': '编辑公告',
   'announcement.delete': '删除公告',
@@ -123,6 +127,7 @@ const state = {
   medals: [],
   colors: MEDAL_COLORS.slice(),
   auditKind: '',
+  banners: [],
   detailUser: null,
   medalColor: 'blue',
   reviews: [],
@@ -214,21 +219,48 @@ function loadTurnstile() {
     s.async = true;
     s.defer = true;
     s.onload = () => (window.turnstile ? resolve(window.turnstile) : reject(new Error('turnstile')));
-    s.onerror = () => reject(new Error('turnstile'));
+    s.onerror = () => {
+      tsLoader = null;
+      reject(new Error('turnstile'));
+    };
     document.head.appendChild(s);
   });
   return tsLoader;
 }
 
-/** 管理员登录门禁：支持同源 Cookie 与独立后台（Bearer 令牌）两种模式 */
+/** 当前登录门禁的 Turnstile 实例；重绘门禁时先 remove，避免残留/重复渲染 */
+let gateSeq = 0;
+let loginTsWidget = null;
+function removeLoginTsWidget() {
+  if (loginTsWidget !== null && window.turnstile) {
+    try {
+      window.turnstile.remove(loginTsWidget);
+    } catch {
+      /* ignore */
+    }
+  }
+  loginTsWidget = null;
+}
+
+/**
+ * 管理员登录门禁：支持同源 Cookie 与独立后台（Bearer 令牌）两种模式。
+ * Turnstile：主站同源后台用主站组件（action=auth），独立后台 vmacp 用专属组件（action=admin_login）。
+ * 提交失败后 reset 并等待新 token（Turnstile token 单次有效）。
+ */
 function gateLogin(message = '') {
+  const seq = ++gateSeq;
+  removeLoginTsWidget();
   const box = $('gateBox');
   clear(box);
   let tsToken = '';
+  let siteKey = '';
   const msg = el('p', { class: 'pm-error', role: 'alert', hidden: '' });
   const userInput = el('input', { name: 'username', autocomplete: 'username', maxlength: '190', required: '', placeholder: '用户名或邮箱' });
   const passInput = el('input', { name: 'password', type: 'password', autocomplete: 'current-password', maxlength: '256', required: '', placeholder: '密码' });
   const tsBox = el('div', { class: 'ac-tsbox' });
+  const tsState = el('p', { class: 'ac-ts-state', role: 'status', 'aria-live': 'polite' }, '正在加载人机验证…');
+  const tsRetry = el('button', { type: 'button', class: 'pm-btn pm-btn-ghost pm-btn-sm ac-ts-retry', hidden: '' }, '重新加载人机验证');
+  const tsWrap = el('div', { class: 'ac-ts-wrap' }, tsBox, tsState, tsRetry);
   const submit = el('button', { type: 'submit', class: 'pm-btn pm-btn-primary' }, '登录管理后台');
   const form = el(
     'form',
@@ -236,11 +268,11 @@ function gateLogin(message = '') {
     el('h2', { text: '管理员登录' }),
     el('p', {
       class: 'pm-hint',
-      text: message || '使用管理员账号登录。独立后台 vmacp.pages.dev 通过 Bearer 令牌访问主站 API。',
+      text: message || '使用管理员账号登录。登录后会先完成人机验证与身份校验，通过后才加载后台数据。',
     }),
     el('label', { class: 'pm-field' }, el('span', { text: '账号' }), userInput),
     el('label', { class: 'pm-field' }, el('span', { text: '密码' }), passInput),
-    tsBox,
+    tsWrap,
     el('div', { class: 'ac-ud-row' }, submit),
     msg,
   );
@@ -249,30 +281,113 @@ function gateLogin(message = '') {
   $('adminApp').hidden = true;
   $('acShell').classList.add('ac-gated');
 
-  api('/meta', { auth: false })
-    .then(async (meta) => {
-      const siteKey = meta && meta.siteKey;
-      if (!siteKey) return;
+  const expectedAction = IS_CROSS_API ? 'admin_login' : 'auth';
+
+  const setTsState = (text, kind = '') => {
+    tsState.textContent = text;
+    tsState.className = 'ac-ts-state' + (kind ? ' ' + kind : '');
+  };
+
+  const mountWidget = async () => {
+    if (seq !== gateSeq) return;
+    tsRetry.hidden = true;
+    if (!siteKey) {
+      setTsState('人机验证配置缺失，暂时无法登录，请联系管理员', 'err');
+      return;
+    }
+    setTsState('正在加载人机验证…');
+    let ts;
+    try {
+      ts = await loadTurnstile();
+    } catch {
+      if (seq !== gateSeq) return;
+      setTsState('人机验证加载失败，请检查网络后重试', 'err');
+      tsRetry.hidden = false;
+      return;
+    }
+    if (seq !== gateSeq) return;
+    removeLoginTsWidget();
+    tsBox.textContent = '';
+    try {
+      loginTsWidget = ts.render(tsBox, {
+        sitekey: siteKey,
+        action: expectedAction,
+        theme: document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark',
+        size: 'flexible',
+        callback: (t) => {
+          if (seq !== gateSeq) return;
+          tsToken = t;
+          setTsState('人机验证已通过', 'ok');
+          tsRetry.hidden = true;
+        },
+        'expired-callback': () => {
+          if (seq !== gateSeq) return;
+          tsToken = '';
+          setTsState('人机验证已过期，正在重新验证…', 'warn');
+        },
+        'timeout-callback': () => {
+          if (seq !== gateSeq) return;
+          tsToken = '';
+          setTsState('人机验证超时，请点击重试', 'err');
+          tsRetry.hidden = false;
+        },
+        'error-callback': () => {
+          if (seq !== gateSeq) return;
+          tsToken = '';
+          setTsState('人机验证加载失败，请点击重试', 'err');
+          tsRetry.hidden = false;
+        },
+      });
+      setTsState('请完成人机验证');
+    } catch {
+      if (seq !== gateSeq) return;
+      loginTsWidget = null;
+      setTsState('人机验证渲染失败，请点击重试', 'err');
+      tsRetry.hidden = false;
+    }
+  };
+
+  const resolveSiteKey = () => {
+    if (IS_CROSS_API) {
       try {
-        const ts = await loadTurnstile();
-        ts.render(tsBox, {
-          sitekey: siteKey,
-          theme: document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark',
-          callback: (t) => {
-            tsToken = t;
-          },
-          'expired-callback': () => {
-            tsToken = '';
-          },
-          'error-callback': () => {
-            tsToken = '';
-          },
-        });
+        siteKey = String(window.VAIMOD_TURNSTILE_SITE_KEY || '').trim();
       } catch {
-        /* 脚本加载失败时提交会提示 */
+        siteKey = '';
       }
-    })
-    .catch(() => null);
+    }
+    if (siteKey) return Promise.resolve(siteKey);
+    return api('/meta', { auth: false })
+      .then((meta) => {
+        // 独立后台必须使用专属验证组件；同源后台用主站组件。两处不能混用 sitekey/secret。
+        siteKey = IS_CROSS_API
+          ? String((meta && meta.adminSiteKey) || '').trim()
+          : String((meta && meta.siteKey) || '').trim();
+        return siteKey;
+      })
+      .catch(() => {
+        siteKey = '';
+        return '';
+      });
+  };
+
+  resolveSiteKey().then(() => {
+    if (seq !== gateSeq) return;
+    if (!siteKey) setTsState('无法加载人机验证配置，请检查网络后重试', 'err');
+    else mountWidget();
+  });
+
+  tsRetry.addEventListener('click', () => {
+    if (seq !== gateSeq) return;
+    if (siteKey) {
+      mountWidget();
+      return;
+    }
+    setTsState('正在加载人机验证…');
+    resolveSiteKey().then(() => {
+      if (seq !== gateSeq) return;
+      mountWidget();
+    });
+  });
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -310,12 +425,15 @@ function gateLogin(message = '') {
       msg.textContent = err.message || '登录失败';
       msg.hidden = false;
       submit.disabled = false;
-      try {
-        if (window.turnstile) window.turnstile.reset();
-      } catch {
-        /* ignore */
-      }
       tsToken = '';
+      if (window.turnstile && loginTsWidget !== null) {
+        try {
+          window.turnstile.reset(loginTsWidget);
+          setTsState('请重新完成人机验证（验证码单次有效）');
+        } catch {
+          /* ignore */
+        }
+      }
     }
   });
 }
@@ -349,6 +467,7 @@ function setPage(name) {
   else if (name === 'users') loadUsers();
   else if (name === 'medals') loadMedals();
   else if (name === 'announcements') loadAnnouncements();
+  else if (name === 'banners') loadBanners();
   else if (name === 'audit') loadAudit();
 }
 
@@ -1227,6 +1346,9 @@ function openAnnDialog(ann) {
   form.elements.title.value = ann ? ann.title : '';
   form.elements.content.value = ann ? ann.content || '' : '';
   form.elements.kind.value = ann ? ann.kind || 'info' : 'info';
+  form.elements.image.value = ann ? ann.image || '' : '';
+  form.elements.link.value = ann ? ann.link || '' : '';
+  showImagePreview($('annImagePreview'), mediaImgUrl(ann ? ann.image : ''));
   form.elements.active.checked = ann ? !!ann.active : true;
   form.elements.expiresAt.value = ann && ann.expiresAt ? fmtLocalInput(ann.expiresAt) : '';
   const dlg = $('annDialog');
@@ -1246,21 +1368,200 @@ async function submitAnn(e) {
     msg.textContent = '过期时间格式不正确';
     return;
   }
+  let image = form.elements.image.value;
+  const file = form.elements.imageFile.files && form.elements.imageFile.files[0];
   const body = {
     title: form.elements.title.value.trim(),
     content: form.elements.content.value,
     kind: form.elements.kind.value,
+    image: image || '',
+    link: form.elements.link.value.trim(),
     active: form.elements.active.checked,
     expiresAt,
   };
   const btn = $('annSaveBtn');
   btn.disabled = true;
   try {
+    if (file) body.image = await uploadImage(file, 'other');
     if (id) await api('/admin/announcements/' + encodeURIComponent(id), { method: 'PATCH', body });
     else await api('/admin/announcements', { method: 'POST', body });
     toast(id ? '公告已更新' : '公告已发布');
     $('annDialog').close();
     await loadAnnouncements();
+  } catch (err) {
+    msg.hidden = false;
+    msg.textContent = err.message || '保存失败';
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// ---------------- 首页 Banner 管理 ----------------
+
+/** 上传图片到媒体库，返回媒体 id（服务端存 D1+KV） */
+async function uploadImage(file, kind = 'other') {
+  if (!file) return '';
+  if (file.size > 1024 * 1024) throw new Error('图片不能超过 1MB');
+  const dataUrl = await new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result || ''));
+    fr.onerror = () => reject(new Error('图片读取失败'));
+    fr.readAsDataURL(file);
+  });
+  const res = await api('/admin/media', { method: 'POST', body: { dataUrl, kind, name: file.name || 'image' } });
+  return (res && res.id) || '';
+}
+
+/** 媒体 id / 绝对地址 → 可显示的图片地址 */
+function mediaImgUrl(ref) {
+  const v = String(ref || '').trim();
+  if (!v) return '';
+  if (/^https?:\/\//i.test(v)) return v;
+  if (v.startsWith('/')) return apiOrigin() + v;
+  if (v.startsWith('md_')) return `${apiOrigin()}/PM/api/media/${encodeURIComponent(v)}`;
+  return '';
+}
+
+function showImagePreview(box, url) {
+  if (!box) return;
+  clear(box);
+  if (!url) {
+    box.hidden = true;
+    return;
+  }
+  const img = el('img', { class: 'ac-img-preview-img', alt: '', src: url });
+  const del = el('button', { type: 'button', class: 'pm-btn pm-btn-sm pm-btn-ghost', onclick: () => {
+    const hidden = box.closest('form').querySelector('input[name="image"]');
+    if (hidden) hidden.value = '';
+    box.hidden = true;
+    clear(box);
+  } }, '移除图片');
+  box.append(img, del);
+  box.hidden = false;
+}
+
+async function loadBanners() {
+  const box = $('bannerList');
+  clear(box);
+  box.appendChild(el('p', { class: 'pm-hint', style: 'padding:22px;text-align:center', text: '正在加载 Banner…' }));
+  try {
+    const data = await api('/admin/banners');
+    state.banners = data.items || [];
+    renderBanners();
+  } catch (err) {
+    clear(box);
+    box.appendChild(el('p', { class: 'pm-error', text: `加载失败：${err.message || err}` }));
+  }
+}
+
+function renderBanners() {
+  const box = $('bannerList');
+  clear(box);
+  if (!state.banners.length) {
+    box.appendChild(el('div', { class: 'ac-empty' }, el('p', { text: '还没有 Banner，点击右上角「新建 Banner」创建第一条' })));
+    return;
+  }
+  for (const b of state.banners) {
+    const item = el('div', { class: 'ac-ann-item' });
+    const top = el('div', { class: 'ac-ann-top' });
+    top.append(
+      el('span', { class: 'pm-badge ' + (b.active ? 'pm-badge-published' : 'pm-badge-kind-off'), text: b.active ? '展示中' : '已停用' }),
+      el('strong', { class: 'ac-ann-title', text: b.title || '(无标题)' }),
+      el('span', { class: 'pm-badge pm-badge-kind-info', text: `排序 ${b.sort}` }),
+    );
+    item.appendChild(top);
+    const url = mediaImgUrl(b.image);
+    if (url) {
+      const wrap = el('div', { class: 'ac-img-preview' });
+      wrap.appendChild(el('img', { class: 'ac-img-preview-img', alt: '', src: url }));
+      item.appendChild(wrap);
+    }
+    if (b.subtitle) item.appendChild(el('div', { class: 'ac-ann-content', text: b.subtitle }));
+    if (b.link) {
+      const link = el('a', { class: 'ac-ann-content', href: b.link, target: '_blank', rel: 'noopener noreferrer', text: '跳转：' + b.link });
+      item.appendChild(link);
+    }
+    const meta = el('div', { class: 'ac-ann-meta' });
+    meta.appendChild(el('span', { text: `创建于 ${fmtTime(b.createdAt)}` }));
+    item.appendChild(meta);
+    const btns = el('div', { class: 'ac-ann-btns' });
+    btns.append(
+      el('button', { type: 'button', class: 'pm-btn pm-btn-sm', onclick: () => openBannerDialog(b) }, '编辑'),
+      el('button', {
+        type: 'button',
+        class: 'pm-btn pm-btn-sm pm-btn-ghost',
+        onclick: async () => {
+          try {
+            await api('/admin/banners/' + encodeURIComponent(b.id), { method: 'PATCH', body: { active: !b.active } });
+            toast(b.active ? 'Banner 已停用' : 'Banner 已启用');
+            await loadBanners();
+          } catch (err) {
+            toast(err.message || '操作失败', 'err');
+          }
+        },
+      }, b.active ? '停用' : '启用'),
+      el('button', {
+        type: 'button',
+        class: 'pm-btn pm-btn-sm pm-btn-danger',
+        onclick: async () => {
+          if (!confirm('确定删除该 Banner？')) return;
+          try {
+            await api('/admin/banners/' + encodeURIComponent(b.id), { method: 'DELETE' });
+            toast('Banner 已删除');
+            await loadBanners();
+          } catch (err) {
+            toast(err.message || '删除失败', 'err');
+          }
+        },
+      }, '删除'),
+    );
+    item.appendChild(btns);
+    box.appendChild(item);
+  }
+}
+
+function openBannerDialog(banner) {
+  const form = $('bannerForm');
+  form.reset();
+  $('bannerFormMsg').hidden = true;
+  form.elements.id.value = banner ? banner.id : '';
+  $('bannerDialogTitle').textContent = banner ? `编辑 Banner：${banner.title || '(无标题)'}` : '新建 Banner';
+  form.elements.title.value = banner ? banner.title || '' : '';
+  form.elements.subtitle.value = banner ? banner.subtitle || '' : '';
+  form.elements.link.value = banner ? banner.link || '' : '';
+  form.elements.sort.value = banner ? String(banner.sort || 0) : '0';
+  form.elements.active.checked = banner ? !!banner.active : true;
+  form.elements.image.value = banner ? banner.image || '' : '';
+  showImagePreview($('bannerImagePreview'), mediaImgUrl(banner ? banner.image : ''));
+  const dlg = $('bannerDialog');
+  if (!dlg.open) dlg.showModal();
+}
+
+async function submitBanner(e) {
+  e.preventDefault();
+  const form = $('bannerForm');
+  const msg = $('bannerFormMsg');
+  msg.hidden = true;
+  const id = form.elements.id.value;
+  let image = form.elements.image.value;
+  const file = form.elements.imageFile.files && form.elements.imageFile.files[0];
+  const btn = $('bannerSaveBtn');
+  btn.disabled = true;
+  try {
+    if (file) image = await uploadImage(file, 'cover');
+    const body = {
+      title: form.elements.title.value.trim(),
+      subtitle: form.elements.subtitle.value.trim(),
+      image: image || '',
+      link: form.elements.link.value.trim(),
+      sort: Number(form.elements.sort.value || 0),
+      active: form.elements.active.checked,
+    };
+    if (id) await api('/admin/banners/' + encodeURIComponent(id), { method: 'PATCH', body });
+    else await api('/admin/banners', { method: 'POST', body });
+    toast(id ? 'Banner 已更新' : 'Banner 已创建');
+    $('bannerDialog').close();
+    await loadBanners();
   } catch (err) {
     msg.hidden = false;
     msg.textContent = err.message || '保存失败';
@@ -1857,6 +2158,36 @@ $('annDialog').addEventListener('click', (e) => {
 $('annForm').addEventListener('submit', submitAnn);
 $('newAnnBtn').addEventListener('click', () => openAnnDialog(null));
 
+$('bannerClose').addEventListener('click', () => $('bannerDialog').close());
+$('bannerCancelBtn').addEventListener('click', () => $('bannerDialog').close());
+$('bannerDialog').addEventListener('click', (e) => {
+  if (e.target === $('bannerDialog')) $('bannerDialog').close();
+});
+$('bannerForm').addEventListener('submit', submitBanner);
+$('newBannerBtn').addEventListener('click', () => openBannerDialog(null));
+$('bannerForm').elements.imageFile.addEventListener('change', async (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  try {
+    const id = await uploadImage(file, 'cover');
+    $('bannerForm').elements.image.value = id;
+    showImagePreview($('bannerImagePreview'), mediaImgUrl(id));
+  } catch (err) {
+    toast(err.message || '图片上传失败', 'err');
+  }
+});
+$('annForm').elements.imageFile.addEventListener('change', async (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  try {
+    const id = await uploadImage(file, 'other');
+    $('annForm').elements.image.value = id;
+    showImagePreview($('annImagePreview'), mediaImgUrl(id));
+  } catch (err) {
+    toast(err.message || '图片上传失败', 'err');
+  }
+});
+
 $('editPluginClose').addEventListener('click', () => $('editPluginDialog').close());
 $('editPluginCancelBtn').addEventListener('click', () => $('editPluginDialog').close());
 $('editPluginDialog').addEventListener('click', (e) => {
@@ -1914,6 +2245,10 @@ document.querySelectorAll('#auditChips .pm-chip').forEach((c) => {
 });
 
 async function init() {
+  // 验证账户前保持门禁态：隐藏后台内容与侧栏，避免管理员界面在网络校验期间闪现
+  $('adminApp').hidden = true;
+  $('gateBox').hidden = false;
+  $('acShell').classList.add('ac-gated');
   try {
     if (localStorage.getItem('vaimod_ac_collapsed') === '1') $('acShell').classList.add('collapsed');
   } catch {

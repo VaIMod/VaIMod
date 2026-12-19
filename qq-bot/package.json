@@ -1,0 +1,16 @@
+{
+  "name": "vaimod-qqbot",
+  "version": "1.0.0",
+  "private": true,
+  "description": "VaIMod 官方 QQ 机器人：/rts 查询服务状态、/公告 查看最新公告",
+  "main": "index.js",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node index.js",
+    "once": "node index.js --once",
+    "check-token": "node index.js --check-token"
+  }
+}

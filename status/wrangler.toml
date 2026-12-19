@@ -1,0 +1,12 @@
+# VaIMod 状态站点（Cloudflare Pages 项目：vmrts）
+# 部署：cd status && npx wrangler pages deploy . --project-name=vmrts --branch=main
+name = "vmrts"
+pages_build_output_dir = "public"
+compatibility_date = "2026-01-01"
+
+# 可选：复用主站的 KV_CACHE 命名空间存放状态采样（键前缀 rts:）
+# 注：wrangler pages deploy 不一定会写项目绑定，CI 另有一步用 Cloudflare API 补上；
+#     未绑定时状态站会跳过可用率统计，其余功能不受影响。
+[[kv_namespaces]]
+binding = "KV"
+id = "007abc9407c142318c6d7e2165fd6f24"

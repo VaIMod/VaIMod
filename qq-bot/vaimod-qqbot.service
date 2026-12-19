@@ -1,0 +1,18 @@
+[Unit]
+Description=VaIMod 官方 QQ 机器人
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=vaimod
+WorkingDirectory=/opt/vaimod-qqbot
+EnvironmentFile=/opt/vaimod-qqbot/.env
+ExecStart=/usr/bin/node /opt/vaimod-qqbot/index.js
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

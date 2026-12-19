@@ -263,3 +263,21 @@
 
 /* v56：登录门禁时隐藏顶部页面标题，仅保留工具区（主题切换） */
 .ac-shell.ac-gated .ac-top-title{display:none}
+
+/* ===== v57：Turnstile 双组件（主站 auth / 独立后台 admin_login）与门禁态优化 ===== */
+.ac-shell.ac-gated .ac-top-title{display:none}
+.ac-shell.ac-gated .pm-autharea{display:none}
+.ac-ts-wrap{display:flex;flex-direction:column;align-items:center;gap:6px;min-height:92px;justify-content:center;padding:2px 0}
+.ac-tsbox{display:flex;justify-content:center;min-height:0;width:100%}
+.ac-tsbox:empty{display:none}
+.ac-tsbox>div{max-width:100%}
+.ac-ts-state{margin:0;min-height:16px;font-size:11.5px;line-height:1.5;text-align:center;color:var(--dim)}
+.ac-ts-state.ok{color:var(--ok-text)}
+.ac-ts-state.err{color:var(--danger-text)}
+.ac-ts-state.warn{color:var(--warn-text)}
+.ac-ts-retry{align-self:center}
+
+/* ===== v57：公告 / Banner 图片预览 ===== */
+.ac-img-preview{display:flex;align-items:center;gap:10px;margin-top:8px;padding:8px;border:1px dashed var(--hair-strong);border-radius:12px;background:var(--surface-1);flex-wrap:wrap}
+.ac-img-preview[hidden]{display:none}
+.ac-img-preview-img{max-width:220px;max-height:120px;border-radius:10px;border:1px solid var(--hair);object-fit:cover;display:block;background:var(--surface-2)}

@@ -117,15 +117,35 @@ function clientIpFromRequest(request) {
   );
 }
 
-/** Cloudflare Turnstile 服务端校验 */
-export async function verifyTurnstile(env, request, token) {
+function splitHostList(raw, fallback) {
+  const list = String(raw == null ? fallback : raw)
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return list;
+}
+
+/**
+ * Cloudflare Turnstile 服务端校验（多组件：主站 / 独立管理后台各用各的密钥）。
+ * - scope: 'main'（主站登录/注册，env.TURNSTILE_SECRET_KEY）| 'admin'（vmacp 管理后台，env.TURNSTILE_SECRET_KEY_ADMIN）
+ * - action: 期望的 Turnstile action（主站 'auth'，后台 'admin_login'）
+ * - 正式密钥下强校验 action 与 hostname；Cloudflare 测试密钥（1x/2x/3x 开头）跳过严格匹配，便于本地/自动化测试
+ */
+export async function verifyTurnstile(env, request, token, opts = {}) {
   if (!token || typeof token !== 'string' || token.length > 2048) {
     throw new ApiError(400, '请完成人机验证', 'TURNSTILE_MISSING');
   }
-  const secret = env.TURNSTILE_SECRET_KEY;
+  const scope = opts.scope === 'admin' ? 'admin' : 'main';
+  const secret = scope === 'admin' ? env.TURNSTILE_SECRET_KEY_ADMIN : env.TURNSTILE_SECRET_KEY;
   if (!secret) {
     throw new ApiError(503, '人机验证服务未配置', 'TURNSTILE_UNCONFIGURED');
   }
+  const expectedAction =
+    typeof opts.action === 'string' && opts.action ? opts.action : scope === 'admin' ? 'admin_login' : 'auth';
+  const allowedHosts = splitHostList(
+    scope === 'admin' ? env.TURNSTILE_ADMIN_HOSTS : env.TURNSTILE_HOSTS,
+    scope === 'admin' ? 'vmacp.pages.dev' : 'vaimod.pages.dev',
+  );
   const form = new FormData();
   form.append('secret', secret);
   form.append('response', token);
@@ -136,15 +156,69 @@ export async function verifyTurnstile(env, request, token) {
     const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
       method: 'POST',
       body: form,
+      signal: AbortSignal.timeout(10_000),
     });
     data = await res.json();
   } catch {
     throw new ApiError(502, '人机验证服务暂时不可用', 'TURNSTILE_FAIL');
   }
   if (!data || data.success !== true) {
+    const codes = data && Array.isArray(data['error-codes']) ? data['error-codes'] : [];
+    if (codes.includes('invalid-input-secret')) {
+      console.error('[vaimod-pm] turnstile secret mismatch:', scope);
+      throw new ApiError(503, '人机验证服务配置异常，请联系管理员', 'TURNSTILE_MISCONFIGURED');
+    }
     throw new ApiError(400, '人机验证未通过，请重试', 'TURNSTILE_FAIL');
   }
+  const isTestSecret = /^[123]x/i.test(String(secret));
+  if (!isTestSecret) {
+    if (expectedAction && String(data.action || '') !== expectedAction) {
+      console.error('[vaimod-pm] turnstile action mismatch:', scope);
+      throw new ApiError(400, '人机验证已失效，请刷新页面后重试', 'TURNSTILE_ACTION');
+    }
+    const host = String(data.hostname || '').toLowerCase();
+    if (allowedHosts.length && !allowedHosts.includes(host)) {
+      console.error('[vaimod-pm] turnstile hostname mismatch:', scope, host);
+      throw new ApiError(400, '人机验证来源无效，请刷新页面后重试', 'TURNSTILE_HOST');
+    }
+  }
   return true;
+}
+
+/**
+ * 人机验证 + 30 分钟宽免：
+ * 同一账号（+ 同一 IP）在 30 分钟内验证通过一次后，后续登录不必重复拖动验证组件。
+ * 宽免只跳过「人机验证」这一步，密码校验、失败次数限制、限流与审计全部照旧。
+ */
+export const TURNSTILE_GRACE_SEC = 1800;
+
+export async function verifyTurnstileWithGrace(env, request, token, opts = {}) {
+  const kind = opts.kind || 'login';
+  const identifier = String(opts.identifier || '').toLowerCase();
+  const ip = clientIpFromRequest(request);
+  let key = '';
+  try {
+    key = `pm:tsok:${kind}:${(await sha256Hex(`${identifier}|${ip}`)).slice(0, 24)}`;
+  } catch {
+    key = '';
+  }
+  if (key) {
+    try {
+      const cached = await env.KV.get(key);
+      if (cached === '1') return { cached: true };
+    } catch {
+      /* KV 不可用：退化为每次都验证 */
+    }
+  }
+  await verifyTurnstile(env, request, token, opts);
+  if (key) {
+    try {
+      await env.KV.put(key, '1', { expirationTtl: TURNSTILE_GRACE_SEC });
+    } catch {
+      /* ignore */
+    }
+  }
+  return { cached: false };
 }
 
 // ---------- 输入校验 ----------

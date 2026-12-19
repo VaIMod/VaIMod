@@ -1,5 +1,5 @@
 // 认证与账号路由：注册 / 登录 / 登出 / 当前用户 / 资料 / 改密
-import { ApiError, json, ok, readJson, assertSameSite, assertUserScript, cleanString } from '../http.js';
+import { ApiError, json, ok, readJson, assertSameSite, assertUserScript, cleanString, isAdminOrigin } from '../http.js';
 import {
   validateUsername,
   validateEmail,
@@ -9,6 +9,7 @@ import {
   hashPassword,
   verifyPassword,
   verifyTurnstile,
+  verifyTurnstileWithGrace,
   rateLimit,
   sha256Hex,
   randomId,
@@ -49,7 +50,12 @@ export async function register(ctx) {
   const password = validatePassword(body.password);
   const displayName = validateDisplayName(body.displayName || username);
   const avatar = validateAvatar(body.avatar ?? null);
-  await verifyTurnstile(env, request, body.turnstileToken);
+  await verifyTurnstileWithGrace(env, request, body.turnstileToken, {
+    scope: 'main',
+    action: 'auth',
+    kind: 'register',
+    identifier: `${username}|${email}`,
+  });
 
   const now = Math.floor(Date.now() / 1000);
   const id = randomId('u_');
@@ -118,7 +124,13 @@ export async function login(ctx) {
   if (fails >= 8) {
     throw new ApiError(429, '登录失败次数过多，请 15 分钟后再试', 'LOCKED');
   }
-  await verifyTurnstile(env, request, body.turnstileToken);
+  // 独立管理后台（vmacp.pages.dev）使用专属 Turnstile 组件与独立密钥；同源页面（/PM/、/PM/AC/）用主站组件。
+  const fromAdminConsole = isAdminOrigin(request.headers.get('Origin') || '', env);
+  await verifyTurnstileWithGrace(env, request, body.turnstileToken, {
+    ...(fromAdminConsole ? { scope: 'admin', action: 'admin_login' } : { scope: 'main', action: 'auth' }),
+    kind: 'login',
+    identifier,
+  });
 
   const row = await findUserByLogin(env, identifier);
   let valid = false;
