@@ -2413,6 +2413,31 @@ els.sortSelect.addEventListener('change', () => {
   loadPlugins();
 });
 
+/** VMACP 一键登录：?otk= 一次性密钥换正式会话（单次有效）。返回登录用户或 null */
+async function tryBridgeLogin() {
+  const sp = new URLSearchParams(location.search);
+  const key = sp.get('otk');
+  if (!key) return null;
+  sp.delete('otk');
+  const rest = sp.toString();
+  try {
+    history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
+  } catch {
+    /* ignore */
+  }
+  try {
+    const data = await api('/auth/bridge-exchange', { method: 'POST', body: { key } });
+    if (data && data.user) {
+      toast(`已通过管理后台一键登录，${data.user.displayName || data.user.username}`);
+      return data.user;
+    }
+    return null;
+  } catch {
+    toast('一键登录凭据已失效，请回到管理后台重新发起', 'err');
+    return null;
+  }
+}
+
 async function init() {
   const sp = new URLSearchParams(location.search);
   let qDevice = sp.get('device') || '';
@@ -2421,13 +2446,14 @@ async function init() {
   }
   if (qDevice) state.device = formatDeviceCode(qDevice);
   try {
+    const bridgeUser = await tryBridgeLogin();
     const [meta, meData] = await Promise.all([
       api('/meta'),
       api('/auth/me').catch(() => ({ user: null })),
     ]);
     state.meta = meta;
     state.shotMax = Number(meta.screenshotMax || 3) || 3;
-    state.me = meData.user || null;
+    state.me = bridgeUser || meData.user || null;
     if (meta.categories && meta.categories.length) {
       clear(els.categorySelect);
       meta.categories.forEach((c) => els.categorySelect.appendChild(el('option', { value: c, text: c })));

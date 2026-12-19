@@ -101,6 +101,12 @@ export async function handleApi(ctx) {
       } else if (seg[1] === 'device' && seg[2] === 'approve' && seg.length === 3) {
         if (method !== 'POST') return methodNotAllowed();
         res = await authRoutes.deviceApprove(ctx);
+      } else if (seg[1] === 'bridge' && seg.length === 2) {
+        if (method !== 'POST') return methodNotAllowed();
+        res = await authRoutes.bridgeCreate(ctx);
+      } else if (seg[1] === 'bridge' && seg[2] === 'exchange' && seg.length === 3) {
+        if (method !== 'POST') return methodNotAllowed();
+        res = await authRoutes.bridgeExchange(ctx);
       } else {
         res = fail(404, '接口不存在', 'NOT_FOUND');
       }

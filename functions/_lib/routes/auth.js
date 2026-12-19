@@ -348,6 +348,71 @@ export async function changePassword(ctx) {
   return ok({ message: '密码已更新' });
 }
 
+// ---------------- VMACP → 主站一键登录（一次性桥接密钥） ----------------
+// 管理后台（vmacp）持 Bearer 令牌时可申请 5 分钟一次性密钥，主站页面用 ?otk= 换取正式会话 Cookie。
+// 密钥只存 SHA-256 摘要、单次有效，换取时需主站同源 web 客户端。
+
+const BRIDGE_TTL = 300;
+
+export async function bridgeCreate(ctx) {
+  const { env, request } = ctx;
+  const { user } = await requireUser(env, request, 'admin');
+  await rateLimit(env, request, 'auth-bridge', 10, 3600);
+  const key = randomToken(24);
+  const hash = await sha256Hex(key);
+  try {
+    await env.KV.put(
+      `pm:bridge:${hash}`,
+      JSON.stringify({ userId: user.id, createdAt: Math.floor(Date.now() / 1000) }),
+      { expirationTtl: BRIDGE_TTL },
+    );
+  } catch {
+    throw new ApiError(503, '桥接服务暂时不可用，请稍后再试', 'KV_FAIL');
+  }
+  const origin = String(env.MAIN_SITE_ORIGIN || 'https://vaimod.pages.dev').replace(/\/+$/, '');
+  await audit(env, request, user.id, 'auth.bridge_create', 'user', user.id, '');
+  return ok({ url: `${origin}/PM/?otk=${encodeURIComponent(key)}`, expiresIn: BRIDGE_TTL });
+}
+
+export async function bridgeExchange(ctx) {
+  const { env, request } = ctx;
+  assertSameSite(request, ctx.url, ctx.env);
+  if ((request.headers.get('X-PM-Client') || '') !== 'web') {
+    throw new ApiError(403, '请在网页端完成一键登录', 'WEB_ONLY');
+  }
+  await rateLimit(env, request, 'auth-bridge-x', 30, 3600);
+  const body = await readJson(request, 2000);
+  const key = typeof body.key === 'string' ? body.key : '';
+  if (key.length < 20 || key.length > 128) {
+    throw new ApiError(400, '登录凭据无效', 'BAD_KEY');
+  }
+  const hash = await sha256Hex(key);
+  let payload = null;
+  try {
+    payload = await env.KV.get(`pm:bridge:${hash}`, 'json');
+  } catch {
+    payload = null;
+  }
+  if (!payload || typeof payload.userId !== 'string') {
+    throw new ApiError(400, '登录凭据已失效，请回到管理后台重新发起', 'KEY_INVALID');
+  }
+  try {
+    await env.KV.delete(`pm:bridge:${hash}`);
+  } catch {
+    /* ignore：先删后建，保证单次有效 */
+  }
+  const row = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(payload.userId).first();
+  if (!row) throw new ApiError(401, '账号不存在', 'NO_USER');
+  if (Number(row.banned) === 1) {
+    throw new ApiError(403, '账号已被封禁，无法一键登录', 'BANNED');
+  }
+  const sess = await createSession(env, request, row);
+  await audit(env, request, row.id, 'auth.bridge_login', 'user', row.id, '');
+  return json({ ok: true, user: publicUser(row) }, 200, {
+    'Set-Cookie': sessionCookie(request, sess.token),
+  });
+}
+
 // ---------------- 设备授权登录（VaIMod 客户端） ----------------
 // 浏览器已登录用户在 /PM/?device=CODE 确认后，客户端用 deviceCode 换取 Bearer 令牌。
 // 状态存 D1（强一致），令牌经 KV 短暂中转（5 分钟、一次性读取）。

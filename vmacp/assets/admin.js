@@ -36,6 +36,7 @@ const PAGES = {
   announcements: { title: '公告管理', sub: '集市顶部公告横幅' },
   banners: { title: '首页 Banner', sub: '官网首页轮播图、标题与跳转链接' },
   audit: { title: '审计日志', sub: '后台敏感操作记录' },
+  security: { title: '安全策略', sub: '人机验证组件开关与站点安全设置' },
 };
 
 const ACTION_LABELS = {
@@ -91,6 +92,7 @@ const ACTION_LABELS = {
   'banner.update': '编辑首页 Banner',
   'banner.delete': '删除首页 Banner',
   'announcement.create': '发布公告',
+  'security.turnstile_toggle': '切换人机验证开关',
   'announcement.update': '编辑公告',
   'announcement.delete': '删除公告',
 };
@@ -481,6 +483,69 @@ function setPage(name) {
   else if (name === 'announcements') loadAnnouncements();
   else if (name === 'banners') loadBanners();
   else if (name === 'audit') loadAudit();
+  else if (name === 'security') loadSecurity();
+}
+
+// ---------------- 安全策略 ----------------
+
+async function loadSecurity() {
+  const badge = $('tsToggleState');
+  if (!badge) return;
+  badge.textContent = '读取中…';
+  const msg = $('tsToggleMsg');
+  if (msg) msg.hidden = true;
+  try {
+    const data = await api('/admin/settings/security');
+    const on = !!(data && data.turnstileEnabled);
+    badge.textContent = on ? '当前：已开启' : '当前：已关闭';
+    badge.style.color = on ? '' : 'var(--warn-text, #d29922)';
+    const offBtn = $('tsTurnOff');
+    const onBtn = $('tsTurnOn');
+    if (offBtn) offBtn.disabled = !on;
+    if (onBtn) onBtn.disabled = on;
+  } catch (err) {
+    badge.textContent = '读取失败';
+    if (msg) {
+      msg.textContent = `加载失败：${err.message || err}`;
+      msg.hidden = false;
+    }
+  }
+}
+
+async function setTurnstileEnabled(enabled) {
+  const msg = $('tsToggleMsg');
+  if (msg) msg.hidden = true;
+  const onBtn = $('tsTurnOn');
+  const offBtn = $('tsTurnOff');
+  if (onBtn) onBtn.disabled = true;
+  if (offBtn) offBtn.disabled = true;
+  try {
+    await api('/admin/settings/security', { method: 'PUT', body: { turnstileEnabled: enabled } });
+    toast(enabled ? '人机验证已开启' : '人机验证已关闭');
+  } catch (err) {
+    if (msg) {
+      msg.textContent = err.message || '保存失败';
+      msg.hidden = false;
+    }
+  }
+  await loadSecurity();
+}
+
+// ---------------- 一键登录主站 ----------------
+
+async function goMainLogin() {
+  const btn = $('goMainLogin');
+  if (!btn) return;
+  btn.disabled = true;
+  try {
+    const data = await api('/auth/bridge', { method: 'POST' });
+    if (!data || !data.url) throw new Error('服务端未返回登录地址');
+    window.open(data.url, '_blank', 'noopener');
+    toast('已在新标签页打开主站并自动登录');
+  } catch (err) {
+    toast(err.message || '一键登录失败', 'err');
+  }
+  btn.disabled = false;
 }
 
 function fmtDate(ts) {
@@ -2141,6 +2206,9 @@ document.querySelectorAll('.ac-navitem[data-nav]').forEach((b) => {
   b.addEventListener('click', () => setPage(b.dataset.nav));
 });
 $('goAudit').addEventListener('click', () => setPage('audit'));
+if ($('tsTurnOn')) $('tsTurnOn').addEventListener('click', () => setTurnstileEnabled(true));
+if ($('tsTurnOff')) $('tsTurnOff').addEventListener('click', () => setTurnstileEnabled(false));
+if ($('goMainLogin')) $('goMainLogin').addEventListener('click', goMainLogin);
 $('goPending').addEventListener('click', () => {
   state.status = 'pending';
   document.querySelectorAll('#statusChips .pm-chip').forEach((x) => x.classList.toggle('on', x.dataset.status === 'pending'));
