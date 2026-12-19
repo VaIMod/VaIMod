@@ -237,6 +237,13 @@ function mountTurnstile() {
       }
     }
     const siteKey = state.meta && state.meta.siteKey;
+    if (state.meta && state.meta.turnstileEnabled === false) {
+      state.tsMounting = false;
+      const wrap = document.querySelector('.pm-turnstile-wrap');
+      if (wrap) wrap.hidden = true;
+      setTurnstileState('人机验证已关闭', 'ok');
+      return;
+    }
     if (!siteKey) {
       state.tsMounting = false;
       setTurnstileState('人机验证不可用', 'err');

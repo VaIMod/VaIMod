@@ -1,6 +1,6 @@
 // 公开插件集市 / 插件评价 / 媒体库 / 开发者投稿路由（v55 分库：内容在 DB_CONTENT，用户/审计在主库，勋章在 DB_SOCIAL）
 import { ApiError, json, ok, readJson, assertSameSite, parseIntRange, cleanString } from '../http.js';
-import { rateLimit, randomId, SLUG_RE, validateImageDataUrl } from '../security.js';
+import { rateLimit, randomId, SLUG_RE, validateImageDataUrl, turnstileDisabled } from '../security.js';
 import { requireUser, getAuth, audit, ROLE_RANK } from '../auth.js';
 import { getUserMedals } from '../medals.js';
 import { contentDb, mainDb, mediaDb, kvCache, findUsersByIds } from '../db.js';
@@ -82,11 +82,13 @@ export async function meta(ctx) {
   } catch {
     /* 主库尚未迁移 announcements 时静默忽略 */
   }
+  const tsEnabled = !(await turnstileDisabled(env));
   return json(
     {
       ok: true,
-      siteKey: env.TURNSTILE_SITE_KEY || '',
-      adminSiteKey: env.TURNSTILE_SITE_KEY_ADMIN || '',
+      siteKey: tsEnabled ? env.TURNSTILE_SITE_KEY || '' : '',
+      adminSiteKey: tsEnabled ? env.TURNSTILE_SITE_KEY_ADMIN || '' : '',
+      turnstileEnabled: tsEnabled,
       registrationOpen: true,
       categories: CATEGORIES,
       licenses: LICENSE_OPTIONS,

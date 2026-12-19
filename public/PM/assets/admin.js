@@ -36,6 +36,7 @@ const PAGES = {
   announcements: { title: '公告管理', sub: '集市顶部公告横幅' },
   banners: { title: '首页 Banner', sub: '官网首页轮播图、标题与跳转链接' },
   audit: { title: '审计日志', sub: '后台敏感操作记录' },
+  security: { title: '安全策略', sub: '人机验证组件开关与站点安全设置' },
 };
 
 const ACTION_LABELS = {
@@ -91,6 +92,7 @@ const ACTION_LABELS = {
   'banner.update': '编辑首页 Banner',
   'banner.delete': '删除首页 Banner',
   'announcement.create': '发布公告',
+  'security.turnstile_toggle': '切换人机验证开关',
   'announcement.update': '编辑公告',
   'announcement.delete': '删除公告',
 };
@@ -254,6 +256,7 @@ function gateLogin(message = '') {
   clear(box);
   let tsToken = '';
   let siteKey = '';
+  let tsEnabled = true; // 后台安全策略可整体关闭人机验证
   const msg = el('p', { class: 'pm-error', role: 'alert', hidden: '' });
   const userInput = el('input', { name: 'username', autocomplete: 'username', maxlength: '190', required: '', placeholder: '用户名或邮箱' });
   const passInput = el('input', { name: 'password', type: 'password', autocomplete: 'current-password', maxlength: '256', required: '', placeholder: '密码' });
@@ -358,6 +361,12 @@ function gateLogin(message = '') {
     if (siteKey) return Promise.resolve(siteKey);
     return api('/meta', { auth: false })
       .then((meta) => {
+        // 后台安全策略关闭人机验证时，登录不再要求完成验证
+        tsEnabled = !(meta && meta.turnstileEnabled === false);
+        if (!tsEnabled) {
+          siteKey = '';
+          return '';
+        }
         // 独立后台必须使用专属验证组件；同源后台用主站组件。两处不能混用 sitekey/secret。
         siteKey = IS_CROSS_API
           ? String((meta && meta.adminSiteKey) || '').trim()
@@ -372,6 +381,11 @@ function gateLogin(message = '') {
 
   resolveSiteKey().then(() => {
     if (seq !== gateSeq) return;
+    if (!tsEnabled) {
+      tsWrap.hidden = true;
+      setTsState('人机验证已关闭', 'ok');
+      return;
+    }
     if (!siteKey) setTsState('无法加载人机验证配置，请检查网络后重试', 'err');
     else mountWidget();
   });
@@ -399,7 +413,7 @@ function gateLogin(message = '') {
       msg.hidden = false;
       return;
     }
-    if (!tsToken) {
+    if (!tsToken && tsEnabled) {
       msg.textContent = '请先完成人机验证';
       msg.hidden = false;
       return;
@@ -469,6 +483,7 @@ function setPage(name) {
   else if (name === 'announcements') loadAnnouncements();
   else if (name === 'banners') loadBanners();
   else if (name === 'audit') loadAudit();
+  else if (name === 'security') loadSecurity();
 }
 
 function fmtDate(ts) {
@@ -2121,6 +2136,51 @@ async function loadAudit() {
   }
 }
 
+// ---------------- 安全策略 ----------------
+
+async function loadSecurity() {
+  const badge = $('tsToggleState');
+  if (!badge) return;
+  badge.textContent = '读取中…';
+  const msg = $('tsToggleMsg');
+  if (msg) msg.hidden = true;
+  try {
+    const data = await api('/admin/settings/security');
+    const on = !!(data && data.turnstileEnabled);
+    badge.textContent = on ? '当前：已开启' : '当前：已关闭';
+    badge.style.color = on ? '' : 'var(--warn-text, #d29922)';
+    const offBtn = $('tsTurnOff');
+    const onBtn = $('tsTurnOn');
+    if (offBtn) offBtn.disabled = !on;
+    if (onBtn) onBtn.disabled = on;
+  } catch (err) {
+    badge.textContent = '读取失败';
+    if (msg) {
+      msg.textContent = `加载失败：${err.message || err}`;
+      msg.hidden = false;
+    }
+  }
+}
+
+async function setTurnstileEnabled(enabled) {
+  const msg = $('tsToggleMsg');
+  if (msg) msg.hidden = true;
+  const onBtn = $('tsTurnOn');
+  const offBtn = $('tsTurnOff');
+  if (onBtn) onBtn.disabled = true;
+  if (offBtn) offBtn.disabled = true;
+  try {
+    await api('/admin/settings/security', { method: 'PUT', body: { turnstileEnabled: enabled } });
+    toast(enabled ? '人机验证已开启' : '人机验证已关闭');
+  } catch (err) {
+    if (msg) {
+      msg.textContent = err.message || '保存失败';
+      msg.hidden = false;
+    }
+  }
+  await loadSecurity();
+}
+
 // ---------------- 事件绑定 ----------------
 
 $('yr').textContent = String(new Date().getFullYear());
@@ -2129,6 +2189,8 @@ document.querySelectorAll('.ac-navitem[data-nav]').forEach((b) => {
   b.addEventListener('click', () => setPage(b.dataset.nav));
 });
 $('goAudit').addEventListener('click', () => setPage('audit'));
+if ($('tsTurnOn')) $('tsTurnOn').addEventListener('click', () => setTurnstileEnabled(true));
+if ($('tsTurnOff')) $('tsTurnOff').addEventListener('click', () => setTurnstileEnabled(false));
 $('goPending').addEventListener('click', () => {
   state.status = 'pending';
   document.querySelectorAll('#statusChips .pm-chip').forEach((x) => x.classList.toggle('on', x.dataset.status === 'pending'));

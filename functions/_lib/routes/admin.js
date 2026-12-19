@@ -1,7 +1,7 @@
 // 管理路由（v56 多库 + 增强）：概览、插件审核/屏蔽回收站/编辑删除/批量审核、用户、勋章、评价、媒体（DB_MEDIA+KV_MEDIA）、公告、审计（DB_AUDIT）
 import { ApiError, ok, readJson, assertSameSite, cleanString, parseIntRange } from '../http.js';
 import { requireUser, audit, revokeUserSessions, publicUser, ROLE_RANK } from '../auth.js';
-import { rateLimit, randomId, validateHttpsUrl } from '../security.js';
+import { rateLimit, randomId, validateHttpsUrl, turnstileDisabled } from '../security.js';
 import { parseTags, scanPluginCode, CATEGORIES, LICENSE_OPTIONS, MIN_VERSION_RE } from '../plugins.js';
 import { contentDb, mainDb, socialDb, mediaDb, auditDb, kvCache, findUsersByIds } from '../db.js';
 import { purgePlugin, clearPluginCache } from '../cleanup.js';
@@ -1274,6 +1274,35 @@ export async function deleteBanner(ctx, id) {
   await mdb.prepare('DELETE FROM banners WHERE id = ?').bind(id).run();
   await audit(env, request, actor.id, 'banner.delete', 'banner', id, row.title);
   return ok({ deleted: true });
+}
+
+// ---------------- 安全策略设置 ----------------
+
+/** 读取安全策略（当前仅人机验证总开关）。任何管理员可读 */
+export async function getSecuritySettings(ctx) {
+  const { env, request } = ctx;
+  await requireUser(env, request, 'admin');
+  return ok({ turnstileEnabled: !(await turnstileDisabled(env)) });
+}
+
+/** 修改安全策略：开关人机验证组件（登录 / 注册 / 管理后台统一生效）。仅 security_admin / super_admin */
+export async function updateSecuritySettings(ctx) {
+  const { env, request } = ctx;
+  assertSameSite(request, ctx.url, ctx.env);
+  const { user: actor } = await requireUser(env, request, 'admin', { web: true });
+  if (!['security_admin', 'super_admin'].includes(actor.role)) {
+    throw new ApiError(403, '仅安全策略管理员可以修改安全设置', 'FORBIDDEN');
+  }
+  await rateLimit(env, request, 'admin-security', 20, 3600);
+  const body = await readJson(request, 2000);
+  const enabled = body.turnstileEnabled === true || body.turnstileEnabled === 'on';
+  try {
+    await env.KV.put('pm:cfg:turnstile', enabled ? 'on' : 'off');
+  } catch {
+    throw new ApiError(503, '设置保存失败，请稍后再试', 'KV_FAIL');
+  }
+  await audit(env, request, actor.id, 'security.turnstile_toggle', 'system', 'turnstile', enabled ? 'on' : 'off');
+  return ok({ turnstileEnabled: enabled });
 }
 
 /** 管理员上传图片（公告 / Banner 用）：写入 DB_MEDIA + KV_MEDIA，返回媒体 id */

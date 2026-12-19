@@ -125,64 +125,121 @@ function splitHostList(raw, fallback) {
   return list;
 }
 
+/** 人机验证总开关（安全策略管理员可在后台开启/关闭）。KV 键：pm:cfg:turnstile = 'on' | 'off'（缺省 on） */
+export async function turnstileDisabled(env) {
+  try {
+    return (await env.KV.get('pm:cfg:turnstile')) === 'off';
+  } catch {
+    return false; // KV 不可用时保持开启（fail-closed）
+  }
+}
+
+/** 收集本环境可用的 Turnstile secret 候选（站点密钥与密钥装反时自动自适应） */
+function turnstileSecretCandidates(env, scope) {
+  const known = [env.TURNSTILE_SECRET_KEY, env.TURNSTILE_SECRET_KEY_ADMIN, env.TURNSTILE_SECRET_KEY_FALLBACK];
+  const extra = [];
+  try {
+    for (const k of Object.keys(env || {})) {
+      if (/^TURNSTILE_SECRET/i.test(k) && !known.includes(env[k])) extra.push(env[k]);
+    }
+  } catch {
+    /* env 不可枚举时只用已知键 */
+  }
+  const all = [...known, ...extra].filter((s) => typeof s === 'string' && s.length > 10);
+  // 去重 + 把当前 scope 的首选密钥排到最前
+  const primary = scope === 'admin' ? env.TURNSTILE_SECRET_KEY_ADMIN : env.TURNSTILE_SECRET_KEY;
+  return [...new Set(all)].sort((a, b) => (a === primary ? -1 : b === primary ? 1 : 0));
+}
+
 /**
  * Cloudflare Turnstile 服务端校验（多组件：主站 / 独立管理后台各用各的密钥）。
  * - scope: 'main'（主站登录/注册，env.TURNSTILE_SECRET_KEY）| 'admin'（vmacp 管理后台，env.TURNSTILE_SECRET_KEY_ADMIN）
  * - action: 期望的 Turnstile action（主站 'auth'，后台 'admin_login'）
  * - 正式密钥下强校验 action 与 hostname；Cloudflare 测试密钥（1x/2x/3x 开头）跳过严格匹配，便于本地/自动化测试
+ * - 后台总开关关闭时直接跳过验证（返回 { skipped: true }）
+ * - 密钥候选自动轮询：任一候选验证成功即通过，规避 sitekey/secret 装反导致的「配置异常」
  */
 export async function verifyTurnstile(env, request, token, opts = {}) {
-  if (!token || typeof token !== 'string' || token.length > 2048) {
-    throw new ApiError(400, '请完成人机验证', 'TURNSTILE_MISSING');
-  }
+  if (await turnstileDisabled(env)) return { skipped: true };
   const scope = opts.scope === 'admin' ? 'admin' : 'main';
-  const secret = scope === 'admin' ? env.TURNSTILE_SECRET_KEY_ADMIN : env.TURNSTILE_SECRET_KEY;
-  if (!secret) {
-    throw new ApiError(503, '人机验证服务未配置', 'TURNSTILE_UNCONFIGURED');
-  }
   const expectedAction =
     typeof opts.action === 'string' && opts.action ? opts.action : scope === 'admin' ? 'admin_login' : 'auth';
   const allowedHosts = splitHostList(
     scope === 'admin' ? env.TURNSTILE_ADMIN_HOSTS : env.TURNSTILE_HOSTS,
     scope === 'admin' ? 'vmacp.pages.dev' : 'vaimod.pages.dev',
   );
-  const form = new FormData();
-  form.append('secret', secret);
-  form.append('response', token);
-  const ip = clientIpFromRequest(request);
-  if (ip && ip !== '0.0.0.0') form.append('remoteip', ip);
-  let data;
-  try {
-    const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-      method: 'POST',
-      body: form,
-      signal: AbortSignal.timeout(10_000),
-    });
-    data = await res.json();
-  } catch {
-    throw new ApiError(502, '人机验证服务暂时不可用', 'TURNSTILE_FAIL');
+  const candidates = turnstileSecretCandidates(env, scope);
+  if (!candidates.length) {
+    throw new ApiError(503, '人机验证服务未配置', 'TURNSTILE_UNCONFIGURED');
   }
-  if (!data || data.success !== true) {
+  if (!token || typeof token !== 'string' || token.length > 2048) {
+    throw new ApiError(400, '请完成人机验证', 'TURNSTILE_MISSING');
+  }
+  const ip = clientIpFromRequest(request);
+  let sawSecretError = false;
+  let sawTransient = false;
+  let sawTokenError = false;
+  for (const secret of candidates) {
+    const form = new FormData();
+    form.append('secret', secret);
+    form.append('response', token);
+    if (ip && ip !== '0.0.0.0') form.append('remoteip', ip);
+    let data = null;
+    try {
+      const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+        method: 'POST',
+        body: form,
+        signal: AbortSignal.timeout(10_000),
+      });
+      data = await res.json();
+    } catch {
+      // 网络抖动重试一次；仍失败则尝试下一个候选（或最终按暂时不可用处理）
+      sawTransient = true;
+      try {
+        const res2 = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+          method: 'POST',
+          body: form,
+          signal: AbortSignal.timeout(10_000),
+        });
+        data = await res2.json();
+      } catch {
+        continue;
+      }
+    }
+    if (data && data.success === true) {
+      const isTestSecret = /^[123]x/i.test(String(secret));
+      if (!isTestSecret) {
+        if (expectedAction && String(data.action || '') !== expectedAction) {
+          continue; // action 不匹配：换下一个候选密钥
+        }
+        const host = String(data.hostname || '').toLowerCase();
+        if (allowedHosts.length && !allowedHosts.includes(host)) {
+          continue; // hostname 不匹配：换下一个候选密钥
+        }
+      }
+      return { ok: true };
+    }
     const codes = data && Array.isArray(data['error-codes']) ? data['error-codes'] : [];
     if (codes.includes('invalid-input-secret')) {
+      sawSecretError = true;
       console.error('[vaimod-pm] turnstile secret mismatch:', scope);
-      throw new ApiError(503, '人机验证服务配置异常，请联系管理员', 'TURNSTILE_MISCONFIGURED');
+      continue; // 密钥与组件不配对 → 换下一个候选
     }
-    throw new ApiError(400, '人机验证未通过，请重试', 'TURNSTILE_FAIL');
+    if (codes.some((c) => ['internal-error', 'service-unavailable', 'bad-request'].includes(c))) {
+      sawTransient = true;
+      continue; // Cloudflare 侧瞬时异常 → 试下一个候选
+    }
+    // token 在该候选下无效（过期/重复/伪造/可能属于另一个组件）→ 继续尝试其余候选
+    sawTokenError = true;
   }
-  const isTestSecret = /^[123]x/i.test(String(secret));
-  if (!isTestSecret) {
-    if (expectedAction && String(data.action || '') !== expectedAction) {
-      console.error('[vaimod-pm] turnstile action mismatch:', scope);
-      throw new ApiError(400, '人机验证已失效，请刷新页面后重试', 'TURNSTILE_ACTION');
-    }
-    const host = String(data.hostname || '').toLowerCase();
-    if (allowedHosts.length && !allowedHosts.includes(host)) {
-      console.error('[vaimod-pm] turnstile hostname mismatch:', scope, host);
-      throw new ApiError(400, '人机验证来源无效，请刷新页面后重试', 'TURNSTILE_HOST');
-    }
+  if (sawSecretError) {
+    throw new ApiError(503, '人机验证服务配置异常，请联系管理员', 'TURNSTILE_MISCONFIGURED');
   }
-  return true;
+  throw new ApiError(
+    sawTransient ? 502 : 400,
+    sawTransient ? '人机验证服务暂时不可用，请重试' : '人机验证未通过，请重试',
+    'TURNSTILE_FAIL',
+  );
 }
 
 /**
@@ -193,6 +250,7 @@ export async function verifyTurnstile(env, request, token, opts = {}) {
 export const TURNSTILE_GRACE_SEC = 1800;
 
 export async function verifyTurnstileWithGrace(env, request, token, opts = {}) {
+  if (await turnstileDisabled(env)) return { skipped: true };
   const kind = opts.kind || 'login';
   const identifier = String(opts.identifier || '').toLowerCase();
   const ip = clientIpFromRequest(request);

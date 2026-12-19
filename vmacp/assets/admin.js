@@ -255,6 +255,7 @@ function gateLogin(message = '') {
   let tsToken = '';
   let siteKey = '';
   const msg = el('p', { class: 'pm-error', role: 'alert', hidden: '' });
+  let tsEnabled = true; // 后台安全策略可整体关闭人机验证
   const userInput = el('input', { name: 'username', autocomplete: 'username', maxlength: '190', required: '', placeholder: '用户名或邮箱' });
   const passInput = el('input', { name: 'password', type: 'password', autocomplete: 'current-password', maxlength: '256', required: '', placeholder: '密码' });
   const tsBox = el('div', { class: 'ac-tsbox' });
@@ -358,6 +359,12 @@ function gateLogin(message = '') {
     if (siteKey) return Promise.resolve(siteKey);
     return api('/meta', { auth: false })
       .then((meta) => {
+        // 后台安全策略关闭人机验证时，登录不再要求完成验证
+        tsEnabled = !(meta && meta.turnstileEnabled === false);
+        if (!tsEnabled) {
+          siteKey = '';
+          return '';
+        }
         // 独立后台必须使用专属验证组件；同源后台用主站组件。两处不能混用 sitekey/secret。
         siteKey = IS_CROSS_API
           ? String((meta && meta.adminSiteKey) || '').trim()
@@ -372,6 +379,11 @@ function gateLogin(message = '') {
 
   resolveSiteKey().then(() => {
     if (seq !== gateSeq) return;
+    if (!tsEnabled) {
+      tsWrap.hidden = true;
+      setTsState('人机验证已关闭', 'ok');
+      return;
+    }
     if (!siteKey) setTsState('无法加载人机验证配置，请检查网络后重试', 'err');
     else mountWidget();
   });
@@ -399,7 +411,7 @@ function gateLogin(message = '') {
       msg.hidden = false;
       return;
     }
-    if (!tsToken) {
+    if (!tsToken && tsEnabled) {
       msg.textContent = '请先完成人机验证';
       msg.hidden = false;
       return;

@@ -235,6 +235,10 @@ export async function handleApi(ctx) {
         if (method === 'PATCH' || method === 'PUT') res = await adminRoutes.updateAnnouncement(ctx, seg[2]);
         else if (method === 'DELETE') res = await adminRoutes.deleteAnnouncement(ctx, seg[2]);
         else return methodNotAllowed();
+      } else if (seg[1] === 'settings' && seg[2] === 'security' && seg.length === 3) {
+        if (method === 'GET') res = await adminRoutes.getSecuritySettings(ctx);
+        else if (method === 'PUT' || method === 'PATCH' || method === 'POST') res = await adminRoutes.updateSecuritySettings(ctx);
+        else return methodNotAllowed();
       } else if (seg[1] === 'audit' && seg.length === 2) {
         if (method !== 'GET') return methodNotAllowed();
         res = await adminRoutes.listAudit(ctx);
