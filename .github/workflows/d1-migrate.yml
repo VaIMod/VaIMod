@@ -15,6 +15,7 @@ on:
           - vaimod-social
           - vaimod-media
           - vaimod-audit
+          - vaimod-rbac
       file:
         description: 'SQL 文件路径（仓库内，如 database/media.sql）'
         required: false

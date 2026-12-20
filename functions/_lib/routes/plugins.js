@@ -2,6 +2,7 @@
 import { ApiError, json, ok, readJson, assertSameSite, parseIntRange, cleanString } from '../http.js';
 import { rateLimit, randomId, SLUG_RE, validateImageDataUrl, turnstileDisabled } from '../security.js';
 import { requireUser, getAuth, audit, ROLE_RANK } from '../auth.js';
+import { can, requirePerm, resolvePermissions } from '../permissions.js';
 import { getUserMedals } from '../medals.js';
 import { contentDb, mainDb, mediaDb, kvCache, findUsersByIds } from '../db.js';
 import {
@@ -503,7 +504,7 @@ export async function listReviews(ctx, slug) {
 export async function submitReview(ctx, slug) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user } = await requireUser(env, request);
+  const { user } = await requirePerm(env, request, 'rating.create');
   await rateLimit(env, request, 'review-submit', 30, 3600);
   const plugin = await findLivePluginBySlug(env, slug);
   const body = await readJson(request, 10_000);
@@ -546,7 +547,7 @@ export async function submitReview(ctx, slug) {
 export async function deleteMyReview(ctx, slug) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user } = await requireUser(env, request);
+  const { user } = await requirePerm(env, request, 'rating.delete.own');
   const plugin = await findLivePluginBySlug(env, slug);
   const db = contentDb(env);
   const row = await db
@@ -570,9 +571,10 @@ export async function replyReview(ctx, id) {
   if (!row) throw new ApiError(404, '评价不存在', 'NOT_FOUND');
   const plugin = await db.prepare('SELECT * FROM plugins WHERE id = ?').bind(row.plugin_id).first();
   if (!plugin) throw new ApiError(404, '插件不存在', 'NOT_FOUND');
-  const isAdmin = (ROLE_RANK[user.role] || 0) >= ROLE_RANK.admin;
+  const grant = await resolvePermissions(env, user);
+  const isAdmin = can(grant, 'rating.reply.any');
   if (plugin.owner_id !== user.id && !isAdmin) {
-    throw new ApiError(403, '只有插件作者或管理员可以回复评价', 'FORBIDDEN');
+    throw new ApiError(403, '只有插件作者或持有回复权限的账号可以回复评价', 'FORBIDDEN');
   }
   const body = await readJson(request, 10_000);
   const reply = cleanString(body.reply ?? '', 500);
@@ -652,7 +654,7 @@ export async function devListMedia(ctx) {
 export async function devUploadMedia(ctx) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user } = await requireUser(env, request);
+  const { user } = await requirePerm(env, request, 'media.upload.own');
   await rateLimit(env, request, 'media-upload', 90, 3600);
   const body = await readJson(request, 2_200_000);
   const data = validateImageDataUrl(typeof body.data === 'string' ? body.data : '', {
@@ -707,7 +709,8 @@ export async function devDeleteMedia(ctx, id) {
   if (!MEDIA_ID_RE.test(String(id || ''))) throw new ApiError(404, '图片不存在', 'NOT_FOUND');
   const row = await readMediaMeta(env, id);
   if (!row) throw new ApiError(404, '图片不存在', 'NOT_FOUND');
-  const isAdmin = (ROLE_RANK[user.role] || 0) >= ROLE_RANK.admin;
+  const grant = await resolvePermissions(env, user);
+  const isAdmin = can(grant, 'media.delete.any');
   if (row.owner_id !== user.id && !isAdmin) throw new ApiError(403, '无权删除该图片', 'FORBIDDEN');
   await deleteMediaRow(env, row);
   await audit(env, request, user.id, 'media.delete', 'media', id, row.name || id);
@@ -806,7 +809,7 @@ export async function devList(ctx) {
 export async function devCreate(ctx) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user } = await requireUser(env, request);
+  const { user } = await requirePerm(env, request, 'plugin.create');
   await rateLimit(env, request, 'dev-submit', 30, 3600);
   const body = await readJson(request, 1_200_000);
   const sub = validatePluginSubmission(body);
@@ -867,12 +870,13 @@ export async function devCreate(ctx) {
 export async function devUpdate(ctx, id) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user } = await requireUser(env, request);
+  const start = await requirePerm(env, request, ['plugin.edit.own', 'plugin.edit.any']);
+  const user = start.user;
   await rateLimit(env, request, 'dev-submit', 30, 3600);
   const db = contentDb(env);
   const row = await db.prepare('SELECT * FROM plugins WHERE id = ?').bind(id).first();
   if (!row) throw new ApiError(404, '插件不存在', 'NOT_FOUND');
-  if (row.owner_id !== user.id) throw new ApiError(403, '无权修改该插件', 'FORBIDDEN');
+  if (row.owner_id !== user.id && !can(start.grant, 'plugin.edit.any')) throw new ApiError(403, '无权修改该插件', 'FORBIDDEN');
   if (row.shielded) {
     throw new ApiError(403, '该插件已被管理员屏蔽，暂不能提交修改，请联系管理员处理', 'SHIELDED');
   }
@@ -935,7 +939,7 @@ export async function devUpdate(ctx, id) {
 export async function devUnpublish(ctx, id) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user } = await requireUser(env, request);
+  const { user } = await requirePerm(env, request, 'plugin.unpublish');
   await rateLimit(env, request, 'dev-publish', 60, 3600);
   const db = contentDb(env);
   const row = await db.prepare('SELECT * FROM plugins WHERE id = ?').bind(id).first();
@@ -957,7 +961,7 @@ export async function devUnpublish(ctx, id) {
 export async function devResubmit(ctx, id) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user } = await requireUser(env, request);
+  const { user } = await requirePerm(env, request, 'plugin.resubmit');
   await rateLimit(env, request, 'dev-submit', 30, 3600);
   const db = contentDb(env);
   const row = await db.prepare('SELECT * FROM plugins WHERE id = ?').bind(id).first();
@@ -987,7 +991,7 @@ export async function devResubmit(ctx, id) {
 export async function devDelete(ctx, id) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user } = await requireUser(env, request);
+  const { user } = await requirePerm(env, request, 'plugin.delete.own');
   const db = contentDb(env);
   const row = await db.prepare('SELECT * FROM plugins WHERE id = ?').bind(id).first();
   if (!row) throw new ApiError(404, '插件不存在', 'NOT_FOUND');

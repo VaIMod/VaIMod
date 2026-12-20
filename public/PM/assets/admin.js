@@ -32,6 +32,7 @@ const PAGES = {
   reviews: { title: '评价管理', sub: '插件评分与评价内容管理' },
   media: { title: '媒体管理', sub: '投稿截图与图片资源' },
   users: { title: '用户管理', sub: '角色、封禁与勋章' },
+  roles: { title: '身份组与权限', sub: '自定义身份组、成员分配、授权码与权限目录' },
   medals: { title: '勋章管理', sub: '定义与维护用户勋章' },
   announcements: { title: '公告管理', sub: '集市顶部公告横幅' },
   banners: { title: '首页 Banner', sub: '官网首页轮播图、标题与跳转链接' },
@@ -95,6 +96,18 @@ const ACTION_LABELS = {
   'security.turnstile_toggle': '切换人机验证开关',
   'announcement.update': '编辑公告',
   'announcement.delete': '删除公告',
+  'role.group.create': '创建身份组',
+  'role.group.update': '更新身份组',
+  'role.group.delete': '删除身份组',
+  'role.group.copy': '复制身份组',
+  'role.group.import': '导入身份组',
+  'role.group.assign': '分配身份组',
+  'role.group.unassign': '移除身份组成员',
+  'role.group.code_create': '生成身份组授权码',
+  'role.group.code_revoke': '撤销身份组授权码',
+  'role.group.code_redeem': '兑换身份组授权码',
+  'role.override.set': '设置用户权限覆盖',
+  'role.override.clear': '清空用户权限覆盖',
 };
 
 const ICONS = {
@@ -114,6 +127,8 @@ const ICONS = {
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.6 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 17l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9L12 3.6Z"/></svg>',
   image:
     '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="m4.5 17 4.6-4.4 3.4 3.2 2.8-2.6 4.2 3.8"/></svg>',
+  key:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="3.2"/><path d="m10.4 12.6 8-8M15 8l2.6 2.6M18 5l2 2"/></svg>',
 };
 
 const state = {
@@ -149,12 +164,53 @@ const state = {
   anns: [],
   editPlugin: null,
   colorsReady: false,
+  perms: new Set(),
+  permPrefixes: [],
+  wildcard: false,
+  myGroups: [],
+  catalog: null,
+  permByKey: null,
+  groups: [],
+  groupsLoaded: false,
+  roleCodes: [],
+  roleEvents: [],
+  roleMembers: [],
+  roleMembersGroup: null,
+  roleCodeShown: null,
+  detailGrants: null,
 };
 
 const myRank = () => (state.me ? ROLE_RANK[state.me.role] || 0 : 0);
-const canManageRoles = () => myRank() >= ROLE_RANK.super_admin;
-const canManageMedals = () => myRank() >= ROLE_RANK.super_admin;
-const canGrantMedals = () => myRank() >= ROLE_RANK.admin;
+
+/** 权限判断：支持 `*` 与 `前缀.*` 通配（与后端 permAllows 保持一致） */
+function permListAllows(list, key) {
+  if (!list) return false;
+  const has = (x) => (list instanceof Set ? list.has(x) : Array.isArray(list) && list.includes(x));
+  if (!(list instanceof Set) && !Array.isArray(list)) return false;
+  if (has('*') || has(key)) return true;
+  for (const p of list) {
+    if (typeof p === 'string' && p.endsWith('.*') && key.startsWith(p.slice(0, -1))) return true;
+  }
+  return false;
+}
+function setPerms(perms, wildcard) {
+  const list = Array.isArray(perms) ? perms.slice() : [];
+  state.wildcard = !!wildcard;
+  state.perms = new Set(list);
+  state.permPrefixes = list.filter((p) => typeof p === 'string' && p.endsWith('.*')).map((p) => p.slice(0, -1));
+}
+function hasPerm(key) {
+  if (!key) return true;
+  if (state.wildcard) return true;
+  if (state.perms.has(key) || state.perms.has('*')) return true;
+  return state.permPrefixes.some((pre) => key.startsWith(pre));
+}
+function hasAnyPerm(keys) {
+  return (Array.isArray(keys) ? keys : [keys]).some((k) => hasPerm(k));
+}
+const canManageRoles = () => hasAnyPerm(['user.role.assign']);
+const canManageMedals = () => hasAnyPerm(['medal.create', 'medal.update', 'medal.delete']);
+const canGrantMedals = () => hasAnyPerm(['medal.grant', 'medal.revoke']);
 
 function svgBox(name, cls = 'ac-stat-ic') {
   const box = el('span', { class: cls, 'aria-hidden': 'true' });
@@ -185,6 +241,9 @@ function renderAuthArea() {
     el('span', { class: 'pm-userbtn-name', text: state.me.displayName || state.me.username }),
     el('span', { class: 'pm-rolebadge', text: roleLabel(state.me.role) }),
   );
+  for (const grp of (state.myGroups || []).slice(0, 2)) {
+    av.appendChild(el('span', { class: `ac-ub-group ac-gc-${grp.color || 'blue'}`, text: grp.name, title: grp.expiresAt ? `到期 ${fmtDate(grp.expiresAt)}` : grp.name }));
+  }
   box.append(av, el('button', { type: 'button', class: 'pm-btn pm-btn-ghost pm-btn-sm', onclick: logout }, '退出'));
 }
 
@@ -426,12 +485,12 @@ function gateLogin(message = '') {
         body: { username: identifier, password, turnstileToken: tsToken, admin: true },
       });
       if (!data || !data.token) throw new Error('服务端未返回访问令牌');
-      const role = data.user && data.user.role;
-      if (!['admin', 'super_admin', 'security_admin'].includes(role)) {
+      const canEnter = !!data.wildcard || permListAllows(data.permissions, 'admin.access');
+      if (!canEnter) {
         setAdminToken(data.token);
         await api('/auth/logout', { method: 'POST' }).catch(() => null);
         setAdminToken('');
-        throw new Error('当前账号没有管理员权限');
+        throw new Error('当前账号没有管理后台访问权限');
       }
       setAdminToken(data.token);
       location.reload();
@@ -457,8 +516,38 @@ function closeMobileNav() {
   $('acBackdrop').hidden = true;
 }
 
+const PAGE_PERMS = {
+  dashboard: ['admin.dashboard.view'],
+  plugins: ['plugin.view', 'moderation.view'],
+  reviews: ['rating.view'],
+  media: ['media.view.any', 'media.library.manage'],
+  users: ['user.view', 'role.group.view'],
+  roles: ['role.group.view'],
+  medals: ['medal.view'],
+  announcements: ['announcement.view'],
+  banners: ['banner.view'],
+  audit: ['audit.view'],
+  security: ['security.settings.view'],
+};
+
+function applyNavPerms() {
+  document.querySelectorAll('.ac-navitem[data-nav]').forEach((b) => {
+    const need = String(b.dataset.perm || '').split(',').map((s) => s.trim()).filter(Boolean);
+    b.hidden = need.length > 0 && !hasAnyPerm(need);
+  });
+}
+
+function firstAllowedPage() {
+  for (const key of Object.keys(PAGE_PERMS)) {
+    if (hasAnyPerm(PAGE_PERMS[key])) return key;
+  }
+  return '';
+}
+
 function setPage(name) {
-  if (!PAGES[name]) name = 'dashboard';
+  if (!PAGES[name] || (PAGE_PERMS[name] && !hasAnyPerm(PAGE_PERMS[name]))) {
+    name = firstAllowedPage() || 'dashboard';
+  }
   state.page = name;
   document.querySelectorAll('.ac-navitem[data-nav]').forEach((b) => {
     b.classList.toggle('on', b.dataset.nav === name);
@@ -479,6 +568,7 @@ function setPage(name) {
   else if (name === 'reviews') loadReviews();
   else if (name === 'media') loadMedia();
   else if (name === 'users') loadUsers();
+  else if (name === 'roles') loadRoles();
   else if (name === 'medals') loadMedals();
   else if (name === 'announcements') loadAnnouncements();
   else if (name === 'banners') loadBanners();
@@ -654,13 +744,13 @@ async function loadPlugins() {
 }
 
 const BATCH_BUTTONS = [
-  { action: 'approve', label: '批量通过', cls: 'pm-btn-primary' },
-  { action: 'reject', label: '批量驳回', cls: 'pm-btn-ghost' },
-  { action: 'offline', label: '批量下架', cls: 'pm-btn-ghost' },
-  { action: 'online', label: '批量上架', cls: 'pm-btn-ghost' },
-  { action: 'block', label: '批量屏蔽', cls: 'pm-btn-danger' },
-  { action: 'restore', label: '批量恢复', cls: 'pm-btn-ghost' },
-  { action: 'delete', label: '批量彻底删除', cls: 'pm-btn-danger', superOnly: true },
+  { action: 'approve', label: '批量通过', cls: 'pm-btn-primary', perm: 'moderation.approve' },
+  { action: 'reject', label: '批量驳回', cls: 'pm-btn-ghost', perm: 'moderation.reject' },
+  { action: 'offline', label: '批量下架', cls: 'pm-btn-ghost', perm: 'moderation.offline' },
+  { action: 'online', label: '批量上架', cls: 'pm-btn-ghost', perm: 'moderation.online' },
+  { action: 'block', label: '批量屏蔽', cls: 'pm-btn-danger', perm: 'moderation.block' },
+  { action: 'restore', label: '批量恢复', cls: 'pm-btn-ghost', perm: 'moderation.restore' },
+  { action: 'delete', label: '批量彻底删除', cls: 'pm-btn-danger', perm: 'plugin.delete.any' },
 ];
 
 function renderBatchBar() {
@@ -681,8 +771,9 @@ function renderBatchBar() {
     },
   });
   const actions = el('div', { class: 'ac-batch-actions' });
+  const canBatch = hasPerm('moderation.batch');
   for (const b of BATCH_BUTTONS) {
-    if (b.superOnly && myRank() < ROLE_RANK.super_admin) continue;
+    if (!canBatch || !hasPerm(b.perm)) continue;
     actions.appendChild(
       el(
         'button',
@@ -690,6 +781,10 @@ function renderBatchBar() {
         b.label,
       ),
     );
+  }
+  if (!actions.childNodes.length) {
+    bar.hidden = true;
+    return;
   }
   bar.append(
     el('label', { class: 'ac-batch-all' }, allBox, el('span', { text: `全选（${total}）` })),
@@ -794,7 +889,7 @@ function renderPlugins() {
     btns.appendChild(
       el('button', { type: 'button', class: 'pm-btn pm-btn-sm pm-btn-primary', onclick: () => openReview(p.id) }, p.shielded ? '查看 / 恢复' : p.status === 'pending' ? '审核' : '查看 / 管理'),
     );
-    if (!p.shielded) {
+    if (!p.shielded && hasPerm('plugin.edit.any')) {
       btns.appendChild(
         el('button', { type: 'button', class: 'pm-btn pm-btn-sm', onclick: () => openEditPlugin(p) }, '编辑信息'),
       );
@@ -924,26 +1019,32 @@ async function openReview(id) {
       }
     };
     if (p.shielded) {
-      actions.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-primary', onclick: () => act('restore') }, '恢复插件（移出回收站）'));
+      if (hasPerm('moderation.restore')) {
+        actions.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-primary', onclick: () => act('restore') }, '恢复插件（移出回收站）'));
+      }
     } else {
-      if (p.unlisted && p.liveVersion) {
+      if (p.unlisted && p.liveVersion && hasPerm('moderation.online')) {
         actions.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-primary', onclick: () => act('online', '（清除作者下架标记，重新公开展示）') }, '恢复展示（重新上架）'));
       }
-      if (p.status === 'pending' || p.status === 'rejected') {
+      if ((p.status === 'pending' || p.status === 'rejected') && hasPerm('moderation.approve')) {
         actions.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-primary', onclick: () => act('approve') }, p.liveVersion ? '通过更新并上线' : '通过审核并上线'));
       }
-      if (p.status !== 'rejected') {
+      if (p.status !== 'rejected' && hasPerm('moderation.reject')) {
         actions.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-danger', onclick: () => act('reject', '（备注必填）') }, p.liveVersion ? '驳回本次更新' : '驳回'));
       }
-      if (p.liveVersion && p.status !== 'offline' && !p.unlisted) {
+      if (p.liveVersion && p.status !== 'offline' && !p.unlisted && hasPerm('moderation.offline')) {
         actions.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-danger', onclick: () => act('offline') }, '下架插件'));
       }
-      if (p.liveVersion && p.status === 'offline') {
+      if (p.liveVersion && p.status === 'offline' && hasPerm('moderation.online')) {
         actions.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-primary', onclick: () => act('online') }, '重新上架'));
       }
-      actions.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-ghost', onclick: () => openEditPlugin(p) }, '编辑信息'));
-      actions.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-danger', onclick: () => act('block', '（进入回收站，集市立即隐藏，备注必填）') }, '屏蔽审核（进回收站）'));
-      if (myRank() >= ROLE_RANK.super_admin && (!p.liveVersion || p.unlisted)) {
+      if (hasPerm('plugin.edit.any')) {
+        actions.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-ghost', onclick: () => openEditPlugin(p) }, '编辑信息'));
+      }
+      if (hasPerm('moderation.block')) {
+        actions.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-danger', onclick: () => act('block', '（进入回收站，集市立即隐藏，备注必填）') }, '屏蔽审核（进回收站）'));
+      }
+      if (hasPerm('plugin.delete.any') && (!p.liveVersion || p.unlisted)) {
         actions.appendChild(
           el('button', {
             type: 'button',
@@ -963,7 +1064,8 @@ async function openReview(id) {
         );
       }
     }
-    box.appendChild(actions);
+    if (actions.childNodes.length) box.appendChild(actions);
+    else box.appendChild(el('p', { class: 'pm-hint', text: '当前账号在该插件上没有可执行的审核操作。' }));
   } catch (err) {
     clear(box);
     box.appendChild(el('p', { class: 'pm-error', text: `加载失败：${err.message || err}` }));
@@ -1016,7 +1118,7 @@ async function openEditPlugin(p) {
   }
   cat.value = p.category || '工具';
   const delBtn = $('editPluginDeleteBtn');
-  delBtn.hidden = !(myRank() >= ROLE_RANK.super_admin && (!p.liveVersion || p.unlisted));
+  delBtn.hidden = !(hasPerm('plugin.delete.any') && (!p.liveVersion || p.unlisted));
   const dlg = $('editPluginDialog');
   if (!dlg.open) dlg.showModal();
 }
@@ -1703,23 +1805,30 @@ function renderUsers() {
 function canEditRole(u) {
   const me = state.me;
   if (!me || !u) return false;
+  if (!hasPerm('user.role.assign')) return false;
   if (u.id === me.id || u.role === 'security_admin') return false;
   if (me.role === 'security_admin') return true;
-  if (me.role === 'super_admin') return ROLE_RANK[u.role] < ROLE_RANK.super_admin;
-  return false;
+  // 仅安全策略管理员可调整超级管理员 / 授予超级管理员
+  if (ROLE_RANK[u.role] >= ROLE_RANK.super_admin) return false;
+  // 基础管理员及以上仍遵守「不能调整同级或更高」；通过自定义身份组获得该权限的普通账号仅受上面的超级管理员约束
+  const actorRank = myRank();
+  if (actorRank >= ROLE_RANK.admin && actorRank <= ROLE_RANK[u.role]) return false;
+  return true;
 }
 
 function roleChoices(u) {
   const me = state.me;
   if (!me) return [];
-  if (me.role === 'security_admin') return ['developer', 'admin', 'super_admin'];
-  return ['developer', 'admin'];
+  const all = ['developer', 'admin', 'super_admin'];
+  if (me.role === 'security_admin') return all;
+  return all.filter((r) => ROLE_RANK[r] < ROLE_RANK.super_admin);
 }
 
 function canBanUser(u) {
   const me = state.me;
   if (!me || !u) return false;
-  if (!canManageRoles()) return false;
+  const need = u.banned ? 'user.unban' : 'user.ban';
+  if (!hasPerm(need)) return false;
   if (u.id === me.id || u.role === 'security_admin') return false;
   if (u.role === 'super_admin' && me.role !== 'security_admin') return false;
   return true;
@@ -1727,9 +1836,11 @@ function canBanUser(u) {
 
 async function openUser(u) {
   state.detailUser = u;
+  state.detailGrants = null;
   renderUserDialog();
   const dlg = $('userDialog');
   if (!dlg.open) dlg.showModal();
+  loadUserGrants(u);
   if (!state.medals.length) {
     try {
       const data = await api('/admin/medals');
@@ -1812,14 +1923,14 @@ function renderUserDialog() {
     }, '保存角色');
     roleBox.append(el('div', { class: 'ac-ud-row' }, sel, save));
     roleBox.appendChild(
-      el('div', { class: 'ac-ud-note', text: state.me.role === 'security_admin' ? '安全策略管理员可授予管理员与超级管理员。' : '超级管理员可授予或收回管理员角色；授予超级管理员需由安全策略管理员操作。' }),
+      el('div', { class: 'ac-ud-note', text: state.me.role === 'security_admin' ? '安全策略管理员可授予管理员与超级管理员。' : '可授予或收回管理员角色；授予或收回超级管理员仅限安全策略管理员操作。' }),
     );
   } else {
     let reason = '当前账号没有调整该用户角色的权限。';
     if (u.id === state.me.id) reason = '不能修改自己的角色。';
     else if (u.role === 'security_admin') reason = '安全策略管理员为系统唯一核心管理员，角色不可变更。';
     else if (u.role === 'super_admin' && state.me.role !== 'security_admin') reason = '仅安全策略管理员可调整超级管理员的角色。';
-    else if (!canManageRoles()) reason = '调整角色需要超级管理员及以上权限。';
+    else if (!canManageRoles()) reason = '调整角色需要「分配用户角色」权限。';
     roleBox.appendChild(el('div', { class: 'ac-ud-note', text: reason }));
   }
   grid.appendChild(roleBox);
@@ -1877,7 +1988,7 @@ function renderUserDialog() {
     banBox.append(reasonInput, el('div', { class: 'ac-ud-row' }, banBtn));
     banBox.appendChild(el('div', { class: 'ac-ud-note', text: '封禁后该用户所有会话立即失效，登录时会看到此处填写的原因。' }));
   } else {
-    banBox.appendChild(el('div', { class: 'ac-ud-note', text: canManageRoles() ? '当前账号不能封禁该用户。' : '封禁与解封需要超级管理员及以上权限。' }));
+    banBox.appendChild(el('div', { class: 'ac-ud-note', text: hasAnyPerm(['user.ban', 'user.unban']) ? '当前账号不能封禁或解封该用户。' : '封禁与解封需要「封禁用户 / 解除封禁」权限。' }));
   }
   grid.appendChild(banBox);
 
@@ -1950,9 +2061,10 @@ function renderUserDialog() {
       medalBox.append(el('div', { class: 'ac-ud-row' }, sel, noteInput, grantBtn));
     }
   } else {
-    medalBox.appendChild(el('div', { class: 'ac-ud-note', text: '授予或撤销勋章需要管理员及以上权限。' }));
+    medalBox.appendChild(el('div', { class: 'ac-ud-note', text: '授予或撤销勋章需要「授予勋章 / 撤销勋章」权限。' }));
   }
   grid.appendChild(medalBox);
+  grid.appendChild(buildUserRbacBox(u));
 
   box.appendChild(grid);
 }
@@ -1981,7 +2093,7 @@ function renderMedals() {
   $('newMedalBtn').hidden = !manage;
   $('medalHint').textContent = manage
     ? '勋章会展示在用户的个人主页与资料卡中，可在用户管理中授予或撤销。'
-    : '当前角色可以在用户管理中授予或撤销已有勋章；创建与编辑勋章需要超级管理员及以上权限。';
+    : '当前账号可以在用户管理中授予或撤销已有勋章；创建与编辑勋章需要「创建勋章 / 编辑勋章」权限。';
   if (!state.medals.length) {
     box.appendChild(
       el('div', { class: 'ac-empty', style: 'grid-column:1/-1' },
@@ -2181,6 +2293,1070 @@ async function setTurnstileEnabled(enabled) {
   await loadSecurity();
 }
 
+// ---------------- 身份组与权限（v65） ----------------
+
+const GROUP_COLORS = ['blue', 'green', 'amber', 'red', 'purple', 'cyan', 'gray', 'gold', 'pink'];
+const GROUP_COLOR_LABELS = { blue: '蓝', green: '绿', amber: '琥珀', red: '红', purple: '紫', cyan: '青', gray: '灰', gold: '金', pink: '粉' };
+const ROLE_EVENT_LABELS = {
+  'group.create': '创建身份组',
+  'group.update': '更新身份组',
+  'group.delete': '删除身份组',
+  'group.assign': '分配身份组',
+  'group.unassign': '移除身份组成员',
+  'override.set': '设置权限覆盖',
+  'code.create': '生成授权码',
+  'code.revoke': '撤销授权码',
+  'code.redeem': '兑换授权码',
+};
+
+let catalogPromise = null;
+let groupsPromise = null;
+
+function colorDot(color) {
+  const c = String(color || 'blue');
+  if (c === 'gold') return 'amber';
+  if (c === 'gray') return 'slate';
+  return ['blue', 'green', 'amber', 'red', 'purple', 'cyan', 'pink', 'slate'].includes(c) ? c : 'blue';
+}
+
+function permLabelOf(key) {
+  if (key === '*') return '全部权限';
+  if (typeof key === 'string' && key.endsWith('.*')) {
+    const pre = key.slice(0, -1);
+    const grp = state.catalog && Array.isArray(state.catalog.groups) ? state.catalog.groups.find((x) => key.startsWith(x.id + '.')) : null;
+    return grp ? `${grp.label}（全部）` : key;
+  }
+  const item = state.permByKey && state.permByKey.get(key);
+  return item ? item.label : key;
+}
+
+async function ensureCatalog() {
+  if (state.catalog) return state.catalog;
+  if (!catalogPromise) {
+    catalogPromise = api('/admin/permissions')
+      .then((data) => {
+        state.catalog = data;
+        state.permByKey = new Map((data.permissions || []).map((p) => [p.key, p]));
+        return data;
+      })
+      .catch((err) => {
+        catalogPromise = null;
+        throw err;
+      });
+  }
+  return catalogPromise;
+}
+
+async function ensureGroups(force = false) {
+  if (!force && state.groupsLoaded) return state.groups;
+  if (!force && groupsPromise) return groupsPromise;
+  const p = api('/admin/role-groups')
+    .then((data) => {
+      state.groups = data.items || [];
+      state.groupsLoaded = true;
+      return state.groups;
+    })
+    .catch((err) => {
+      if (groupsPromise === p) groupsPromise = null;
+      throw err;
+    });
+  groupsPromise = p;
+  return p;
+}
+
+async function refreshRoleGroupsQuietly() {
+  try {
+    await ensureGroups(true);
+    if (state.page === 'roles') {
+      renderRoleStats();
+      renderRoleGroups();
+      renderCodeForm();
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+async function loadRoles() {
+  const listBox = $('roleGroupList');
+  const hint = $('roleGroupHint');
+  if (hint) hint.textContent = '正在加载…';
+  skeletonLines(listBox, 3);
+  if ($('newGroupBtn')) $('newGroupBtn').hidden = !hasPerm('role.group.create');
+  if ($('exportGroupsBtn')) $('exportGroupsBtn').hidden = !hasPerm('role.group.export');
+  if ($('importGroupsBtn')) {
+    $('importGroupsBtn').hidden = !(hasPerm('role.group.permission.edit') && hasAnyPerm(['role.group.import', 'role.group.create']));
+  }
+  const redeemBox = $('roleRedeemBox');
+  if (redeemBox) redeemBox.hidden = !hasPerm('role.group.assign');
+  try {
+    await Promise.all([ensureCatalog(), ensureGroups(true)]);
+    renderRoleStats();
+    renderRoleGroups();
+    renderCodeForm();
+    renderCodeShown();
+    loadRoleCodes();
+    loadRoleEvents();
+    loadDevStore();
+    const navBadge = $('navRoleCount');
+    if (navBadge) {
+      const n = state.groups.length;
+      navBadge.textContent = String(n);
+      navBadge.hidden = n === 0;
+    }
+  } catch (err) {
+    clear(listBox);
+    listBox.appendChild(el('div', { class: 'ac-empty' }, el('p', { text: `加载失败：${err.message || err}` })));
+    if (hint) hint.textContent = '加载失败';
+  }
+}
+
+async function loadDevStore() {
+  try {
+    state.devStore = await api('/admin/dev-store');
+  } catch {
+    state.devStore = { configured: false, ok: false };
+  }
+  if (state.page === 'roles') renderRoleStats();
+}
+
+function renderRoleStats() {
+  const box = $('roleStats');
+  if (!box) return;
+  clear(box);
+  const totalPerms = state.catalog ? Number(state.catalog.total || 0) : 0;
+  const members = (state.groups || []).reduce((n, g) => n + (Number(g.activeMemberCount ?? g.memberCount) || 0), 0);
+  const cards = [
+    { label: '身份组', value: (state.groups || []).length, icon: 'shield', tone: 'red' },
+    { label: '可分配权限', value: totalPerms, icon: 'key', tone: 'blue' },
+    { label: '身份组成员', value: members, icon: 'users', tone: 'purple' },
+  ];
+  const ds = state.devStore;
+  if (ds && ds.configured && ds.ok) {
+    cards.push({ label: `Dev 存储节点在线 · ${ds.dbs || 0} 库 / ${ds.kvs || 0} KV · ${ds.rows || 0} 行`, value: '在线', icon: 'box', tone: 'green' });
+  } else if (ds && ds.configured) {
+    cards.push({ label: 'Dev 存储节点不可达', value: '离线', icon: 'box', tone: 'amber' });
+  }
+  for (const c of cards) {
+    box.appendChild(
+      el('div', { class: 'ac-stat' },
+        svgBox(c.icon, `ac-stat-ic ac-tone-${c.tone}`),
+        el('div', { class: 'ac-stat-text' },
+          el('div', { class: 'ac-stat-n', text: String(c.value) }),
+          el('div', { class: 'ac-stat-l', text: c.label }),
+        ),
+      ),
+    );
+  }
+}
+
+function renderRoleGroups() {
+  const box = $('roleGroupList');
+  if (!box) return;
+  clear(box);
+  const hint = $('roleGroupHint');
+  const total = (state.groups || []).length;
+  if (hint) hint.textContent = total ? `共 ${total} 个身份组 · 权限总数 ${state.catalog ? state.catalog.total : 0} 项` : '';
+  if (!total) {
+    box.appendChild(
+      el('div', { class: 'ac-empty' },
+        el('p', { text: '还没有自定义身份组' }),
+        hasPerm('role.group.create')
+          ? el('button', { type: 'button', class: 'pm-btn pm-btn-sm pm-btn-primary', onclick: () => openGroupDialog(null) }, '新建第一个身份组')
+          : null,
+      ),
+    );
+    return;
+  }
+  for (const g of state.groups) {
+    const card = el('div', { class: `ac-group-card ac-gc-${g.color || 'blue'}` });
+    const badgeText = (g.badge || g.name.slice(0, 2)).slice(0, 2);
+    const head = el('div', { class: 'ac-group-head' },
+      el('span', { class: 'ac-group-badge', text: badgeText }),
+      el('div', { class: 'ac-group-title' },
+        el('strong', { text: g.name }),
+        g.isSystem ? el('span', { class: 'pm-badge', text: '内置' }) : null,
+      ),
+      el('span', { class: 'ac-group-count', text: `${(g.permissions || []).length} 项权限` }),
+    );
+    card.appendChild(head);
+    card.appendChild(el('p', { class: 'ac-group-desc', text: g.description || '暂无说明' }));
+    const active = Number(g.activeMemberCount ?? g.memberCount ?? 0);
+    const all = Number(g.memberCount ?? active);
+    const meta = el('div', { class: 'ac-group-meta' },
+      el('span', { text: `成员 ${active} 人${all > active ? `（含已过期 ${all - active}）` : ''}` }),
+      el('span', { text: `优先级 ${g.priority ?? 0}` }),
+    );
+    card.appendChild(meta);
+    const perms = g.permissions || [];
+    const pv = el('div', { class: 'ac-group-perms' });
+    for (const k of perms.slice(0, 6)) pv.appendChild(el('span', { class: 'ac-perm-chip', text: permLabelOf(k), title: k }));
+    if (perms.length > 6) pv.appendChild(el('span', { class: 'ac-perm-chip ac-perm-more', text: `+${perms.length - 6}` }));
+    if (!perms.length) pv.appendChild(el('span', { class: 'pm-hint', text: '未包含任何权限' }));
+    card.appendChild(pv);
+    const btns = el('div', { class: 'ac-group-btns' });
+    if (hasPerm('role.group.update')) btns.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-sm', onclick: () => openGroupDialog(g) }, '编辑权限'));
+    btns.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-sm', onclick: () => openMembersDialog(g) }, '成员'));
+    if (hasPerm('role.group.code.create')) {
+      btns.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-sm', onclick: () => {
+        const sel = $('codeGroupSelect');
+        if (sel) {
+          sel.value = g.id;
+          sel.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          sel.focus({ preventScroll: true });
+        }
+      } }, '生成授权码'));
+    }
+    if (hasPerm('role.group.copy')) btns.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-sm pm-btn-ghost', onclick: () => copyGroup(g) }, '复制'));
+    if (hasPerm('role.group.delete')) btns.appendChild(el('button', { type: 'button', class: 'pm-btn pm-btn-sm pm-btn-danger', onclick: () => deleteGroup(g) }, '删除'));
+    card.appendChild(btns);
+    box.appendChild(card);
+  }
+}
+
+async function copyGroup(g) {
+  const input = window.prompt(`复制身份组「${g.name}」，请输入新名称（2-24 字符）`, `${g.name} 副本`.slice(0, 24));
+  if (input === null) return;
+  const name = input.trim();
+  if (name.length < 2) {
+    toast('名称至少 2 个字符', 'err');
+    return;
+  }
+  try {
+    await api(`/admin/role-groups/${encodeURIComponent(g.id)}/copy`, { method: 'POST', body: { name } });
+    toast('已复制身份组');
+    await loadRoles();
+  } catch (err) {
+    toast(err.message || '复制失败', 'err');
+  }
+}
+
+async function deleteGroup(g) {
+  const tip = g.memberCount
+    ? `删除身份组「${g.name}」？\n将同时移除 ${g.memberCount} 名成员的身份组关系，且无法恢复。`
+    : `删除身份组「${g.name}」？此操作无法恢复。`;
+  if (!confirm(tip)) return;
+  try {
+    await api(`/admin/role-groups/${encodeURIComponent(g.id)}`, { method: 'DELETE' });
+    toast('身份组已删除');
+    await loadRoles();
+  } catch (err) {
+    toast(err.message || '删除失败', 'err');
+  }
+}
+
+// ---------- 新建 / 编辑身份组 ----------
+
+function renderGroupColors(selected) {
+  const box = $('groupColors');
+  if (!box) return;
+  clear(box);
+  for (const c of GROUP_COLORS) {
+    const on = c === selected;
+    const radio = el('input', { type: 'radio', name: 'color', value: c, checked: on });
+    const opt = el('label', { class: 'ac-color-opt' + (on ? ' on' : '') },
+      radio,
+      el('span', { class: `ac-color-dot ac-tone-dot-${colorDot(c)}` }),
+      el('span', { text: GROUP_COLOR_LABELS[c] || c }),
+    );
+    radio.addEventListener('change', () => {
+      box.querySelectorAll('.ac-color-opt').forEach((x) => x.classList.toggle('on', x === opt));
+    });
+    box.appendChild(opt);
+  }
+}
+
+function updatePermCount() {
+  const box = $('permCount');
+  if (!box || !state.groupDraft || !state.catalog) return;
+  box.textContent = `已选 ${state.groupDraft.permissions.size} 项 / 共 ${state.catalog.total || 0} 项`;
+}
+
+function renderPermPicker() {
+  const box = $('permPicker');
+  if (!box) return;
+  clear(box);
+  const cat = state.catalog;
+  const draft = state.groupDraft;
+  if (!cat || !draft) return;
+  const editable = !draft.id || hasPerm('role.group.permission.edit');
+  const q = String(($('permSearch') && $('permSearch').value) || '').trim().toLowerCase();
+  updatePermCount();
+  if (!editable) {
+    box.appendChild(el('p', { class: 'ac-hint', text: '当前账号没有「修改身份组权限」权限，权限选择只读。可编辑名称、说明与颜色。' }));
+  }
+  let shown = 0;
+  for (const grp of cat.groups || []) {
+    const perms = (cat.permissions || []).filter((p) => p.group === grp.id);
+    const list = q
+      ? perms.filter((p) => p.key.toLowerCase().includes(q) || String(p.label || '').toLowerCase().includes(q) || String(p.desc || '').toLowerCase().includes(q))
+      : perms;
+    if (!list.length) continue;
+    shown += 1;
+    const groupBox = el('div', { class: 'ac-perm-group' });
+    const allOn = list.every((p) => draft.permissions.has(p.key));
+    const ghead = el('div', { class: 'ac-perm-group-head' },
+      el('span', { class: `ac-perm-dot ac-tone-dot-${colorDot(grp.color)}` }),
+      el('strong', { text: `${grp.label}（${list.length}）` }),
+      el('span', { class: 'ac-hint', text: grp.desc || '' }),
+    );
+    if (editable && !q) {
+      ghead.appendChild(
+        el('button', {
+          type: 'button',
+          class: 'ac-perm-toggle',
+          onclick: (e) => {
+            e.preventDefault();
+            const on = !allOn;
+            for (const p of list) {
+              if (on) draft.permissions.add(p.key);
+              else draft.permissions.delete(p.key);
+            }
+            renderPermPicker();
+          },
+        }, allOn ? '取消本组' : '全选本组'),
+      );
+    }
+    groupBox.appendChild(ghead);
+    const grid = el('div', { class: 'ac-perm-items' });
+    for (const p of list) {
+      const checked = draft.permissions.has(p.key);
+      const id = 'perm_' + p.key.replace(/[^a-zA-Z0-9]/g, '_');
+      const cb = el('input', { type: 'checkbox', id, checked, disabled: !editable });
+      const label = el('label', { class: 'ac-perm-item' + (checked ? ' on' : ''), for: id, title: `${p.key}${p.desc ? ' · ' + p.desc : ''}` },
+        cb,
+        el('span', { class: 'ac-perm-item-text' },
+          el('strong', { text: p.label || p.key }),
+          el('em', { text: p.key }),
+        ),
+      );
+      cb.addEventListener('change', () => {
+        if (cb.checked) draft.permissions.add(p.key);
+        else draft.permissions.delete(p.key);
+        label.classList.toggle('on', cb.checked);
+        updatePermCount();
+      });
+      grid.appendChild(label);
+    }
+    groupBox.appendChild(grid);
+    box.appendChild(groupBox);
+  }
+  if (!shown) {
+    box.appendChild(el('div', { class: 'ac-empty' }, el('p', { text: q ? `没有匹配「${q}」的权限` : '权限目录为空' })));
+  }
+}
+
+async function openGroupDialog(g) {
+  try {
+    await ensureCatalog();
+  } catch (err) {
+    toast(err.message || '权限目录加载失败', 'err');
+    return;
+  }
+  const form = $('groupForm');
+  form.reset();
+  $('groupFormMsg').hidden = true;
+  const isEdit = !!g;
+  state.groupDraft = { id: isEdit ? g.id : '', permissions: new Set(isEdit ? g.permissions || [] : []) };
+  $('groupDialogTitle').textContent = isEdit ? `编辑身份组：${g.name}` : '新建身份组';
+  form.elements.id.value = isEdit ? g.id : '';
+  form.elements.name.value = isEdit ? g.name : '';
+  form.elements.badge.value = isEdit ? g.badge || '' : '';
+  form.elements.description.value = isEdit ? g.description || '' : '';
+  form.elements.priority.value = String(isEdit ? g.priority ?? 0 : 0);
+  renderGroupColors(isEdit ? g.color || 'blue' : 'blue');
+  const tplSel = $('groupTemplateSelect');
+  clear(tplSel);
+  tplSel.appendChild(el('option', { value: '', text: '不使用模板' }));
+  for (const t of state.catalog.templates || []) {
+    tplSel.appendChild(el('option', { value: t.id, text: `${t.name}（${(t.permissions || []).length} 项权限）` }));
+  }
+  const canEditPerms = !isEdit || hasPerm('role.group.permission.edit');
+  tplSel.disabled = !canEditPerms;
+  $('permSearch').value = '';
+  $('permClearBtn').disabled = !canEditPerms;
+  renderPermPicker();
+  $('groupSaveBtn').disabled = false;
+  const dlg = $('groupDialog');
+  if (!dlg.open) dlg.showModal();
+}
+
+async function submitGroup(e) {
+  e.preventDefault();
+  const form = $('groupForm');
+  const msg = $('groupFormMsg');
+  msg.hidden = true;
+  const btn = $('groupSaveBtn');
+  const id = form.elements.id.value;
+  const draft = state.groupDraft || { id: '', permissions: new Set() };
+  const name = form.elements.name.value.trim();
+  if (name.length < 2) {
+    msg.textContent = '身份组名称至少 2 个字符';
+    msg.hidden = false;
+    return;
+  }
+  const colorEl = form.querySelector('input[name="color"]:checked');
+  const body = {
+    name,
+    badge: form.elements.badge.value.trim(),
+    description: form.elements.description.value.trim(),
+    color: colorEl ? colorEl.value : 'blue',
+    priority: Number(form.elements.priority.value || 0),
+  };
+  const editingPerms = !id || hasPerm('role.group.permission.edit');
+  if (editingPerms) body.permissions = [...draft.permissions];
+  btn.disabled = true;
+  try {
+    if (id) await api('/admin/role-groups/' + encodeURIComponent(id), { method: 'PATCH', body });
+    else await api('/admin/role-groups', { method: 'POST', body });
+    $('groupDialog').close();
+    toast(id ? '身份组已更新' : '身份组已创建');
+    await loadRoles();
+  } catch (err) {
+    msg.textContent = err.message || '保存失败';
+    msg.hidden = false;
+    btn.disabled = false;
+  }
+}
+
+// ---------- 成员分配 ----------
+
+async function openMembersDialog(g) {
+  state.roleMembersGroup = g;
+  state.roleMembers = [];
+  $('membersTitle').textContent = `身份组成员：${g.name}`;
+  $('membersSub').textContent = `${(g.permissions || []).length} 项权限 · ${g.description || '暂无说明'}`;
+  $('memberUserInput').value = '';
+  $('memberNoteInput').value = '';
+  $('memberExpireInput').value = '';
+  $('memberMsg').hidden = true;
+  const addBox = $('memberAddBox');
+  if (addBox) addBox.hidden = !hasPerm('role.group.assign');
+  renderMemberList(true);
+  const dlg = $('membersDialog');
+  if (!dlg.open) dlg.showModal();
+  await loadMembers(g);
+}
+
+async function loadMembers(g) {
+  try {
+    const data = await api(`/admin/role-groups/${encodeURIComponent(g.id)}/members`);
+    if (state.roleMembersGroup !== g) return;
+    state.roleMembers = data.items || [];
+    renderMemberList();
+  } catch (err) {
+    if (state.roleMembersGroup !== g) return;
+    clear($('memberList'));
+    $('memberList').appendChild(el('p', { class: 'pm-error', text: `加载失败：${err.message || err}` }));
+  }
+}
+
+function renderMemberList(loading = false) {
+  const box = $('memberList');
+  if (!box) return;
+  clear(box);
+  if (loading) {
+    box.appendChild(el('p', { class: 'pm-hint', text: '正在加载成员…' }));
+    return;
+  }
+  const items = state.roleMembers || [];
+  if (!items.length) {
+    box.appendChild(el('div', { class: 'ac-empty' }, el('p', { text: '该身份组还没有成员' })));
+    return;
+  }
+  const g = state.roleMembersGroup;
+  const canRemove = hasPerm('role.group.unassign');
+  for (const m of items) {
+    const row = el('div', { class: 'ac-member-row' });
+    row.appendChild(avatarNode({ avatar: m.avatar, username: m.username, displayName: m.displayName }, 28));
+    row.appendChild(
+      el('div', { class: 'ac-member-text' },
+        el('strong', { text: m.displayName || m.username }),
+        el('span', { text: `@${m.username} · 角色 ${roleLabel(m.role)}${m.note ? ' · ' + m.note : ''}` }),
+      ),
+    );
+    const expText = m.expiresAt ? (m.expired ? `已过期 ${fmtDate(m.expiresAt)}` : `到期 ${fmtDate(m.expiresAt)}`) : '永久有效';
+    row.appendChild(el('span', { class: 'ac-member-exp' + (m.expired ? ' expired' : ''), text: expText }));
+    if (canRemove && g) {
+      row.appendChild(
+        el('button', {
+          type: 'button',
+          class: 'pm-btn pm-btn-sm pm-btn-ghost',
+          onclick: async () => {
+            if (!confirm(`从身份组「${g.name}」移除 @${m.username}？`)) return;
+            try {
+              await api(`/admin/role-groups/${encodeURIComponent(g.id)}/members/${encodeURIComponent(m.userId)}`, { method: 'DELETE' });
+              toast('已移除成员');
+              await loadMembers(g);
+              refreshRoleGroupsQuietly();
+            } catch (err) {
+              toast(err.message || '操作失败', 'err');
+            }
+          },
+        }, '移除'),
+      );
+    }
+    box.appendChild(row);
+  }
+}
+
+async function addMember() {
+  const g = state.roleMembersGroup;
+  if (!g) return;
+  const msg = $('memberMsg');
+  msg.hidden = true;
+  const who = $('memberUserInput').value.trim();
+  if (!who) {
+    msg.textContent = '请输入用户名（@name）或用户 ID';
+    msg.hidden = false;
+    return;
+  }
+  let expiresAt = null;
+  const expVal = $('memberExpireInput').value;
+  if (expVal) {
+    const ts = Math.floor(new Date(expVal).getTime() / 1000);
+    if (!Number.isFinite(ts) || ts * 1000 <= Date.now()) {
+      msg.textContent = '到期时间必须晚于当前时间';
+      msg.hidden = false;
+      return;
+    }
+    expiresAt = ts;
+  }
+  const btn = $('memberAddBtn');
+  btn.disabled = true;
+  try {
+    const res = await api(`/admin/role-groups/${encodeURIComponent(g.id)}/members`, {
+      method: 'POST',
+      body: { userId: who, expiresAt, note: $('memberNoteInput').value.trim() },
+    });
+    const uname = res && res.user && res.user.username ? '@' + res.user.username : who;
+    toast(`已分配身份组「${g.name}」给 ${uname}`);
+    $('memberUserInput').value = '';
+    $('memberNoteInput').value = '';
+    $('memberExpireInput').value = '';
+    await loadMembers(g);
+    refreshRoleGroupsQuietly();
+  } catch (err) {
+    msg.textContent = err.message || '分配失败';
+    msg.hidden = false;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// ---------- 授权码 ----------
+
+function renderCodeForm() {
+  const box = $('roleCodeForm');
+  if (!box) return;
+  clear(box);
+  if (!hasPerm('role.group.code.create')) {
+    box.appendChild(el('p', { class: 'ac-hint', text: '当前账号没有生成授权码的权限（需要「生成身份组授权码」）。' }));
+    return;
+  }
+  if (!(state.groups || []).length) {
+    box.appendChild(el('p', { class: 'ac-hint', text: '还没有身份组，请先创建身份组后再生成授权码。' }));
+    return;
+  }
+  const sel = el('select', { id: 'codeGroupSelect', 'aria-label': '选择身份组' });
+  for (const g of state.groups) sel.appendChild(el('option', { value: g.id, text: `${g.name}（${(g.permissions || []).length} 项权限）` }));
+  const uses = el('input', { id: 'codeMaxUses', type: 'number', min: '1', max: '1000', value: '1', 'aria-label': '可用次数', title: '该授权码最多可被兑换的次数' });
+  const exp = el('select', { id: 'codeExpires', 'aria-label': '有效期' },
+    el('option', { value: '86400', text: '1 天有效' }),
+    el('option', { value: '604800', text: '7 天有效', selected: true }),
+    el('option', { value: '2592000', text: '30 天有效' }),
+    el('option', { value: '7776000', text: '90 天有效' }),
+  );
+  box.append(
+    el('div', { class: 'ac-role-code-row' },
+      el('label', { class: 'ac-role-code-field' }, el('span', { text: '身份组' }), sel),
+      el('label', { class: 'ac-role-code-field ac-role-code-num' }, el('span', { text: '可用次数' }), uses),
+      el('label', { class: 'ac-role-code-field ac-role-code-exp' }, el('span', { text: '有效期' }), exp),
+    ),
+  );
+  const note = el('input', { id: 'codeNote', maxlength: '100', placeholder: '备注（可选，仅管理员可见）', 'aria-label': '授权码备注' });
+  const btn = el('button', { type: 'button', id: 'codeCreateBtn', class: 'pm-btn pm-btn-sm pm-btn-primary', onclick: createCode }, '生成授权码');
+  box.append(
+    el('div', { class: 'ac-role-code-row ac-role-code-note' }, note, btn),
+  );
+}
+
+async function createCode() {
+  const sel = $('codeGroupSelect');
+  if (!sel) return;
+  const btn = $('codeCreateBtn');
+  btn.disabled = true;
+  try {
+    const data = await api(`/admin/role-groups/${encodeURIComponent(sel.value)}/codes`, {
+      method: 'POST',
+      body: {
+        maxUses: Number(($('codeMaxUses') && $('codeMaxUses').value) || 1),
+        expiresInSec: Number(($('codeExpires') && $('codeExpires').value) || 604800),
+        note: ($('codeNote') && $('codeNote').value.trim()) || '',
+      },
+    });
+    state.roleCodeShown = { code: data.code, groupName: data.groupName, maxUses: data.maxUses, expiresAt: data.expiresAt };
+    if ($('codeNote')) $('codeNote').value = '';
+    toast('授权码已生成，请立即复制保存（仅本次显示）');
+    renderCodeShown();
+    loadRoleCodes();
+    loadRoleEvents();
+  } catch (err) {
+    toast(err.message || '生成失败', 'err');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function renderCodeShown() {
+  const box = $('roleCodeShown');
+  if (!box) return;
+  clear(box);
+  const s = state.roleCodeShown;
+  if (!s) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  box.append(
+    el('div', { class: 'ac-code-shown-head' },
+      el('strong', { text: `新授权码 · ${s.groupName}` }),
+      el('span', { class: 'ac-hint', text: `可用 ${s.maxUses} 次 · ${fmtTime(s.expiresAt)} 到期 · 仅本次显示` }),
+    ),
+    el('div', { class: 'ac-code-shown-row' },
+      el('code', { class: 'ac-code-value', text: s.code }),
+      el('button', { type: 'button', class: 'pm-btn pm-btn-sm pm-btn-primary', onclick: () => copy(s.code) }, '复制授权码'),
+      el('button', { type: 'button', class: 'pm-btn pm-btn-sm pm-btn-ghost', onclick: () => { state.roleCodeShown = null; renderCodeShown(); } }, '隐藏'),
+    ),
+  );
+}
+
+async function loadRoleCodes() {
+  const box = $('roleCodeList');
+  if (!box) return;
+  const head = () =>
+    el('div', { class: 'ac-tr ac-th' },
+      el('span', { text: '身份组' }),
+      el('span', { text: '剩余 / 总数' }),
+      el('span', { text: '到期' }),
+      el('span', { class: 'ac-cell ac-right', text: '操作' }),
+    );
+  clear(box);
+  box.appendChild(head());
+  try {
+    const data = await api('/admin/role-groups/codes');
+    const items = data.items || [];
+    clear(box);
+    box.appendChild(head());
+    if (!items.length) {
+      box.appendChild(el('div', { class: 'ac-empty' }, el('p', { text: '暂无有效授权码' })));
+      return;
+    }
+    const canRevoke = hasPerm('role.group.code.revoke');
+    for (const c of items) {
+      const remaining = Math.max(0, Number(c.maxUses || 0) - Number(c.uses || 0));
+      box.appendChild(
+        el('div', { class: 'ac-tr' },
+          el('div', { class: 'ac-cell' },
+            el('strong', { class: 'ac-ellipsis', text: c.groupName || '—' }),
+            c.note ? el('span', { class: 'pm-hint ac-ellipsis', text: c.note }) : null,
+          ),
+          el('div', { class: 'ac-cell' }, el('span', { class: 'pm-badge', text: `${remaining} / ${c.maxUses}` })),
+          el('div', { class: 'ac-cell' }, el('span', { class: 'ac-ellipsis pm-hint', text: fmtTime(c.expiresAt) })),
+          el('div', { class: 'ac-cell ac-right' },
+            canRevoke
+              ? el('button', {
+                type: 'button',
+                class: 'pm-btn pm-btn-sm pm-btn-danger',
+                onclick: async () => {
+                  if (!confirm('撤销该授权码？撤销后立即失效。')) return;
+                  try {
+                    await api('/admin/role-groups/codes/' + encodeURIComponent(c.id), { method: 'DELETE' });
+                    toast('授权码已撤销');
+                    loadRoleCodes();
+                    loadRoleEvents();
+                  } catch (err) {
+                    toast(err.message || '撤销失败', 'err');
+                  }
+                },
+              }, '撤销')
+              : el('span', { class: 'pm-hint', text: '—' }),
+          ),
+        ),
+      );
+    }
+  } catch (err) {
+    clear(box);
+    box.appendChild(el('p', { class: 'pm-error', text: `加载失败：${err.message || err}` }));
+  }
+}
+
+async function redeemCode() {
+  const input = $('redeemCodeInput');
+  if (!input) return;
+  const code = input.value.trim();
+  if (!code) {
+    toast('请输入授权码', 'err');
+    return;
+  }
+  const targetEl = $('redeemTargetInput');
+  const btn = $('redeemCodeBtn');
+  btn.disabled = true;
+  try {
+    const data = await api('/admin/role-groups/codes/redeem', {
+      method: 'POST',
+      body: { code, userId: targetEl ? targetEl.value.trim() : '' },
+    });
+    toast(`已加入身份组「${data.group ? data.group.name : ''}」`);
+    input.value = '';
+    if (targetEl) targetEl.value = '';
+    loadRoleCodes();
+    loadRoleEvents();
+    refreshRoleGroupsQuietly();
+  } catch (err) {
+    toast(err.message || '兑换失败', 'err');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function loadRoleEvents() {
+  const box = $('roleEventList');
+  if (!box) return;
+  clear(box);
+  box.appendChild(el('p', { class: 'ac-hint', text: '加载中…' }));
+  try {
+    const data = await api('/admin/role-groups/events?limit=60');
+    const items = data.items || [];
+    clear(box);
+    if (!items.length) {
+      box.appendChild(el('div', { class: 'ac-empty' }, el('p', { text: '暂无权限变更记录' })));
+      return;
+    }
+    for (const e of items) {
+      const label = ROLE_EVENT_LABELS[e.action] || e.action;
+      const scope = [e.groupName ? `「${e.groupName}」` : '', e.targetUserName ? `→ ${e.targetUserName}` : ''].filter(Boolean).join(' ');
+      const metaText = [e.actorName || '', e.detail || ''].filter(Boolean).join(' · ');
+      box.appendChild(
+        el('div', { class: 'ac-feed-item' },
+          el('span', { class: 'ac-feed-dot' }),
+          el('div', { class: 'ac-feed-main' },
+            el('div', { class: 'ac-feed-title', text: `${label}${scope ? ' · ' + scope : ''}` }),
+            el('div', { class: 'ac-feed-meta', text: metaText || '—' }),
+          ),
+          el('span', { class: 'ac-feed-time', text: fmtTime(e.createdAt) }),
+        ),
+      );
+    }
+  } catch (err) {
+    clear(box);
+    box.appendChild(el('p', { class: 'pm-error', text: `加载失败：${err.message || err}` }));
+  }
+}
+
+// ---------- 导入 / 导出 ----------
+
+async function exportGroups() {
+  try {
+    const data = await api('/admin/role-groups/export');
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const href = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = `vaimod-role-groups-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(href), 2000);
+    toast(`已导出 ${(data.groups || []).length} 个身份组`);
+  } catch (err) {
+    toast(err.message || '导出失败', 'err');
+  }
+}
+
+async function importGroupsFromFile(file) {
+  if (!file) return;
+  let payload;
+  try {
+    payload = JSON.parse(await file.text());
+  } catch {
+    toast('JSON 文件解析失败', 'err');
+    return;
+  }
+  const groups = Array.isArray(payload) ? payload : payload && Array.isArray(payload.groups) ? payload.groups : [];
+  if (!groups.length) {
+    toast('文件中没有可导入的身份组', 'err');
+    return;
+  }
+  if (!confirm(`导入 ${groups.length} 个身份组？同名身份组会被跳过。`)) return;
+  try {
+    const data = await api('/admin/role-groups/import', { method: 'POST', body: { groups } });
+    const skipped = data.skipped || [];
+    toast(`导入完成：新建 ${data.created || 0} 个${skipped.length ? `，跳过 ${skipped.length} 个` : ''}`, skipped.length ? 'err' : 'ok');
+    if (skipped.length) console.warn('[身份组导入跳过]', skipped);
+    await loadRoles();
+  } catch (err) {
+    toast(err.message || '导入失败', 'err');
+  }
+}
+
+// ---------- 用户详情：身份组 / 权限覆盖 ----------
+
+async function loadUserGrants(u) {
+  const fallback = { groups: [], overrides: [], effective: { count: 0, wildcard: false, permissions: [] } };
+  if (!hasAnyPerm(['role.group.view', 'user.view'])) {
+    state.detailGrants = { ...fallback, error: '当前账号没有查看用户权限信息的权限' };
+    if (state.detailUser === u) renderUserDialog();
+    return;
+  }
+  try {
+    const jobs = [api(`/admin/users/${encodeURIComponent(u.id)}/grants`)];
+    jobs.push(hasPerm('role.group.view') && !state.groupsLoaded ? ensureGroups().catch(() => null) : Promise.resolve(null));
+    jobs.push(hasPerm('role.override.set') && !state.catalog ? ensureCatalog().catch(() => null) : Promise.resolve(null));
+    const [data] = await Promise.all(jobs);
+    if (state.detailUser !== u) return;
+    state.detailGrants = data;
+    renderUserDialog();
+  } catch (err) {
+    if (state.detailUser !== u) return;
+    state.detailGrants = { ...fallback, error: err.message || '加载失败' };
+    renderUserDialog();
+  }
+}
+
+async function saveOverrides(u, list, okMsg) {
+  try {
+    const data = await api(`/admin/users/${encodeURIComponent(u.id)}/overrides`, {
+      method: 'PUT',
+      body: { overrides: list.map((o) => ({ key: o.key, effect: o.effect, reason: o.reason || '' })) },
+    });
+    toast(okMsg);
+    const g = state.detailGrants || { groups: [], overrides: [], effective: {} };
+    g.overrides = data.overrides || [];
+    g.effective = data.effective || g.effective;
+    state.detailGrants = g;
+    renderUserDialog();
+    return true;
+  } catch (err) {
+    toast(err.message || '保存失败', 'err');
+    return false;
+  }
+}
+
+function buildUserRbacBox(u) {
+  const box = el('div', { class: 'ac-ud-box span2 ac-grant-box' });
+  box.appendChild(el('h4', { text: '身份组与权限' }));
+  const g = state.detailGrants;
+  if (!g) {
+    box.appendChild(el('div', { class: 'ac-ud-note', text: '正在加载身份组与权限…' }));
+    return box;
+  }
+  if (g.error) {
+    box.appendChild(el('div', { class: 'ac-ud-note', text: `加载失败：${g.error}` }));
+    box.appendChild(
+      el('div', { class: 'ac-ud-row' },
+        el('button', {
+          type: 'button',
+          class: 'pm-btn pm-btn-sm',
+          onclick: () => {
+            state.detailGrants = null;
+            renderUserDialog();
+            loadUserGrants(u);
+          },
+        }, '重试'),
+      ),
+    );
+    return box;
+  }
+  const isRoot = u.role === 'security_admin';
+  const groups = g.groups || [];
+  const overrides = g.overrides || [];
+  const effective = g.effective || { count: 0, wildcard: false };
+  box.appendChild(
+    el('div', {
+      class: 'ac-ud-note',
+      text: isRoot
+        ? '安全策略管理员为系统根账号，默认拥有全部权限，无需分配身份组，也不能设置权限覆盖。'
+        : effective.wildcard
+          ? '有效权限：全部权限（通配）。身份组在角色默认权限之上叠加；用户级「拒绝」优先于身份组。'
+          : `有效权限：${effective.count || 0} 项（角色默认 + 身份组 − 拒绝覆盖）。用户级「拒绝」优先于身份组。`,
+    }),
+  );
+  if (isRoot) return box;
+
+  const reloadGrants = () => {
+    state.detailGrants = null;
+    renderUserDialog();
+    loadUserGrants(u);
+  };
+
+  // 已分配身份组
+  box.appendChild(el('div', { class: 'ac-grant-sub', text: '已分配身份组' }));
+  const chips = el('div', { class: 'ac-grant-chips' });
+  if (!groups.length) chips.appendChild(el('span', { class: 'pm-hint', text: '未分配任何身份组（仅使用角色默认权限）' }));
+  for (const gr of groups) {
+    const chip = el('span', { class: `ac-group-chip ac-gc-${gr.color || 'blue'}` },
+      el('span', { class: 'ac-group-dot' }),
+      el('strong', { text: gr.name }),
+      gr.badge ? el('em', { text: gr.badge }) : null,
+      gr.expiresAt ? el('span', { class: 'ac-hint', text: `到期 ${fmtDate(gr.expiresAt)}` }) : null,
+    );
+    if (hasPerm('role.group.unassign')) {
+      chip.appendChild(
+        el('button', {
+          type: 'button',
+          class: 'ac-chip-x',
+          title: `移除身份组「${gr.name}」`,
+          'aria-label': `移除 ${gr.name}`,
+          onclick: async () => {
+            if (!confirm(`从 @${u.username} 移除身份组「${gr.name}」？`)) return;
+            try {
+              await api(`/admin/role-groups/${encodeURIComponent(gr.id)}/members/${encodeURIComponent(u.id)}`, { method: 'DELETE' });
+              toast('已移除身份组');
+              reloadGrants();
+              refreshRoleGroupsQuietly();
+            } catch (err) {
+              toast(err.message || '操作失败', 'err');
+            }
+          },
+        }, '×'),
+      );
+    }
+    chips.appendChild(chip);
+  }
+  box.appendChild(chips);
+
+  if (hasPerm('role.group.assign')) {
+    const sel = el('select', { class: 'pm-select', 'aria-label': '选择要分配的身份组' });
+    const assigned = new Set(groups.map((x) => x.id));
+    const options = (state.groups || []).filter((rg) => !assigned.has(rg.id));
+    if (!(state.groups || []).length) {
+      sel.appendChild(el('option', { value: '', text: state.groupsLoaded ? '暂无可用身份组' : '正在加载身份组…' }));
+    } else if (!options.length) {
+      sel.appendChild(el('option', { value: '', text: '已分配全部身份组' }));
+    } else {
+      sel.appendChild(el('option', { value: '', text: '选择要分配的身份组…' }));
+      for (const rg of options) sel.appendChild(el('option', { value: rg.id, text: `${rg.name}（${(rg.permissions || []).length} 项权限）` }));
+    }
+    const exp = el('input', { type: 'datetime-local', title: '到期时间（可选，留空为永久有效）', 'aria-label': '到期时间（可选）' });
+    const addBtn = el('button', {
+      type: 'button',
+      class: 'pm-btn pm-btn-sm pm-btn-primary',
+      onclick: async () => {
+        if (!sel.value) {
+          toast('请先选择身份组', 'err');
+          return;
+        }
+        let expiresAt = null;
+        if (exp.value) {
+          const ts = Math.floor(new Date(exp.value).getTime() / 1000);
+          if (!Number.isFinite(ts) || ts * 1000 <= Date.now()) {
+            toast('到期时间必须晚于当前时间', 'err');
+            return;
+          }
+          expiresAt = ts;
+        }
+        addBtn.disabled = true;
+        try {
+          await api(`/admin/role-groups/${encodeURIComponent(sel.value)}/members`, { method: 'POST', body: { userId: u.id, expiresAt } });
+          toast('已分配身份组');
+          reloadGrants();
+          refreshRoleGroupsQuietly();
+        } catch (err) {
+          toast(err.message || '分配失败', 'err');
+          addBtn.disabled = false;
+        }
+      },
+    }, '分配身份组');
+    box.appendChild(el('div', { class: 'ac-ud-row' }, sel, exp, addBtn));
+  }
+
+  // 用户级权限覆盖
+  box.appendChild(el('div', { class: 'ac-grant-sub', text: `用户级权限覆盖（${overrides.length} 项，拒绝优先）` }));
+  const ovBox = el('div', { class: 'ac-ov-list' });
+  if (!overrides.length) ovBox.appendChild(el('span', { class: 'pm-hint', text: '暂无用户级覆盖' }));
+  for (const o of overrides) {
+    const item = el('span', { class: 'ac-ov-item' },
+      el('span', { class: `ac-ov-effect ${o.effect === 'deny' ? 'deny' : 'allow'}`, text: o.effect === 'deny' ? '拒绝' : '允许' }),
+      el('strong', { text: permLabelOf(o.key) }),
+      el('em', { text: o.key }),
+      o.reason ? el('span', { class: 'ac-hint', text: o.reason }) : null,
+    );
+    if (hasPerm('role.override.set') && hasPerm('role.override.clear')) {
+      item.appendChild(
+        el('button', {
+          type: 'button',
+          class: 'ac-chip-x',
+          title: `移除权限覆盖 ${o.key}`,
+          'aria-label': `移除 ${o.key} 覆盖`,
+          onclick: () => saveOverrides(u, overrides.filter((x) => x.key !== o.key), '已移除权限覆盖'),
+        }, '×'),
+      );
+    }
+    ovBox.appendChild(item);
+  }
+  box.appendChild(ovBox);
+
+  if (hasPerm('role.override.set')) {
+    const permSel = el('select', { class: 'pm-select', 'aria-label': '选择权限项' });
+    permSel.appendChild(el('option', { value: '', text: '选择权限项…' }));
+    if (state.catalog && Array.isArray(state.catalog.groups)) {
+      for (const grp of state.catalog.groups) {
+        const list = (state.catalog.permissions || []).filter((p) => p.group === grp.id);
+        if (!list.length) continue;
+        const og = el('optgroup', { label: grp.label });
+        for (const p of list) og.appendChild(el('option', { value: p.key, text: `${p.label}（${p.key}）` }));
+        permSel.appendChild(og);
+      }
+    }
+    const effSel = el('select', { class: 'pm-select', 'aria-label': '覆盖效果' },
+      el('option', { value: 'allow', text: '允许（强制授予）' }),
+      el('option', { value: 'deny', text: '拒绝（优先扣除）' }),
+    );
+    const reason = el('input', { maxlength: '100', placeholder: '原因（可选）', 'aria-label': '覆盖原因' });
+    const saveBtn = el('button', {
+      type: 'button',
+      class: 'pm-btn pm-btn-sm',
+      onclick: async () => {
+        if (!permSel.value) {
+          toast('请选择权限项', 'err');
+          return;
+        }
+        const entry = { key: permSel.value, effect: effSel.value, reason: reason.value.trim() };
+        const next = overrides.filter((x) => x.key !== entry.key).concat([entry]);
+        saveBtn.disabled = true;
+        const ok = await saveOverrides(u, next, '已保存权限覆盖');
+        if (!ok) saveBtn.disabled = false;
+      },
+    }, '添加 / 更新覆盖');
+    box.appendChild(el('div', { class: 'ac-ud-row' }, permSel, effSel, reason, saveBtn));
+    if (hasPerm('role.override.clear') && overrides.length) {
+      box.appendChild(
+        el('div', { class: 'ac-ud-row' },
+          el('button', {
+            type: 'button',
+            class: 'pm-btn pm-btn-sm pm-btn-danger',
+            onclick: async () => {
+              if (!confirm(`清空 @${u.username} 的全部用户级权限覆盖？`)) return;
+              try {
+                await api(`/admin/users/${encodeURIComponent(u.id)}/overrides`, { method: 'DELETE' });
+                toast('已清空权限覆盖');
+                reloadGrants();
+              } catch (err) {
+                toast(err.message || '操作失败', 'err');
+              }
+            },
+          }, '清空全部覆盖'),
+        ),
+      );
+    }
+  } else if (overrides.length) {
+    box.appendChild(el('div', { class: 'ac-ud-note', text: '需要「设置用户级权限覆盖」权限才能修改覆盖。' }));
+  }
+  return box;
+}
+
+
 // ---------------- 事件绑定 ----------------
 
 $('yr').textContent = String(new Date().getFullYear());
@@ -2212,6 +3388,61 @@ $('acMenu').addEventListener('click', () => {
   $('acBackdrop').hidden = !open;
 });
 $('acBackdrop').addEventListener('click', closeMobileNav);
+$('newGroupBtn').addEventListener('click', () => openGroupDialog(null));
+$('refreshRolesBtn').addEventListener('click', () => loadRoles());
+$('exportGroupsBtn').addEventListener('click', exportGroups);
+if ($('importGroupsBtn')) $('importGroupsBtn').addEventListener('click', () => $('importGroupsFile').click());
+$('importGroupsFile').addEventListener('change', (e) => {
+  const f = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (f) importGroupsFromFile(f);
+});
+$('groupClose').addEventListener('click', () => $('groupDialog').close());
+$('groupCancelBtn').addEventListener('click', () => $('groupDialog').close());
+$('groupDialog').addEventListener('click', (e) => {
+  if (e.target === $('groupDialog')) $('groupDialog').close();
+});
+$('groupForm').addEventListener('submit', submitGroup);
+$('permSearch').addEventListener('input', () => {
+  if (state.groupDraft) renderPermPicker();
+});
+$('permClearBtn').addEventListener('click', () => {
+  if (!state.groupDraft) return;
+  if (state.groupDraft.id && !hasPerm('role.group.permission.edit')) {
+    toast('当前账号没有「修改身份组权限」权限', 'err');
+    return;
+  }
+  state.groupDraft.permissions.clear();
+  renderPermPicker();
+});
+$('groupTemplateSelect').addEventListener('change', (e) => {
+  const tpl = ((state.catalog && state.catalog.templates) || []).find((x) => x.id === e.target.value);
+  if (!tpl || !state.groupDraft) return;
+  if (state.groupDraft.id && !hasPerm('role.group.permission.edit')) {
+    toast('当前账号没有「修改身份组权限」权限', 'err');
+    e.target.value = '';
+    return;
+  }
+  state.groupDraft.permissions = new Set(tpl.permissions || []);
+  const form = $('groupForm');
+  if (!state.groupDraft.id && !form.elements.name.value.trim()) {
+    form.elements.name.value = tpl.name || '';
+    form.elements.description.value = tpl.description || '';
+    const radio = form.querySelector(`input[name="color"][value="${tpl.color || 'blue'}"]`);
+    if (radio) {
+      radio.checked = true;
+      form.querySelectorAll('.ac-color-opt').forEach((x) => x.classList.toggle('on', x.contains(radio)));
+    }
+  }
+  renderPermPicker();
+});
+$('membersClose').addEventListener('click', () => $('membersDialog').close());
+$('membersCloseBtn').addEventListener('click', () => $('membersDialog').close());
+$('membersDialog').addEventListener('click', (e) => {
+  if (e.target === $('membersDialog')) $('membersDialog').close();
+});
+$('memberAddBtn').addEventListener('click', addMember);
+$('redeemCodeBtn').addEventListener('click', redeemCode);
 
 $('reviewClose').addEventListener('click', () => $('reviewDialog').close());
 $('reviewDialog').addEventListener('click', (e) => {
@@ -2366,20 +3597,28 @@ async function init() {
   }
   state.me = meData.user || null;
   if (!state.me && getAdminToken()) setAdminToken('');
+  setPerms(meData.permissions || [], meData.wildcard);
+  state.myGroups = meData.groups || [];
   renderAuthArea();
   if (!state.me) {
     gateLogin();
     return;
   }
-  if (myRank() < ROLE_RANK.admin) {
-    gate('权限不足', '当前账号不是管理员，无法访问管理后台。', '返回插件集市', MARKET_URL);
+  if (!hasPerm('admin.access')) {
+    gate('权限不足', '当前账号没有管理后台访问权限。', '返回插件集市', MARKET_URL);
+    return;
+  }
+  applyNavPerms();
+  const firstPage = firstAllowedPage();
+  if (!firstPage) {
+    gate('暂无可用页面', '当前账号可以进入管理后台，但尚未分配任何页面权限，请联系安全策略管理员分配身份组或调整角色。', '返回插件集市', MARKET_URL);
     return;
   }
   $('gateBox').hidden = true;
   $('adminApp').hidden = false;
   $('acShell').classList.remove('ac-gated');
   const initial = (location.hash || '').replace('#', '');
-  setPage(PAGES[initial] ? initial : 'dashboard');
+  setPage(PAGES[initial] && (!PAGE_PERMS[initial] || hasAnyPerm(PAGE_PERMS[initial])) ? initial : firstPage);
 }
 
 init();

@@ -32,7 +32,14 @@ binding = "DB_AUDIT"
 database_name = "vaimod-audit"
 database_id = "37ab5102-8a0a-4dc2-9085-2d5fa369197c"
 
+# v65 权限系统：身份组（权限组）/ 成员关系 / 用户权限覆盖 / 授权事件（DB_RBAC，见 database/rbac.sql）
+[[d1_databases]]
+binding = "DB_RBAC"
+database_name = "vaimod-rbac"
+database_id = "d57b05a8-abf2-45a4-a737-8a3a651fd757"
+
 # KV 分命名空间：KV=会话/限流/临时状态，KV_MEDIA=媒体二进制，KV_CACHE=公开内容缓存
+# v65 新增：KV_RBAC=权限目录/身份组/用户有效权限快照缓存，KV_INVITE=身份组授权码（一次性/限次）
 [[kv_namespaces]]
 binding = "KV"
 id = "7cc3e35c5e0d4ae495ff143bc5043cde"
@@ -45,6 +52,14 @@ id = "3986b594ccf443f7a89f71a70c61055a"
 binding = "KV_CACHE"
 id = "007abc9407c142318c6d7e2165fd6f24"
 
+[[kv_namespaces]]
+binding = "KV_RBAC"
+id = "a474b82f867d4d32a106dd6b63be2bdb"
+
+[[kv_namespaces]]
+binding = "KV_INVITE"
+id = "72cf1822c6e5438b9eeec0c4b85128c4"
+
 [vars]
 # 主站组件：使用与 Pages 环境变量 TURNSTILE_SECRET_KEY 配对的组件（v56 起生效）。
 # 注意：v57 曾换成 0x4AAAAAAG14P2u_lI1qZs7j，但 Pages 里的主站 secret 没有同步更新，
@@ -53,3 +68,6 @@ id = "007abc9407c142318c6d7e2165fd6f24"
 TURNSTILE_SITE_KEY = "0x4AAAAAAG18LoEQHA5BXOjE"
 # 独立管理后台（vmacp）专属组件，secret 由 CI 从 GitHub secret TURNSTILE_SECRET_KEY_ADMIN 同步。
 TURNSTILE_SITE_KEY_ADMIN = "0x4AAAAAAG3PVqO4XKjlX1OZ"
+# v65：Dev 账户存储网关（workers/dev-store，4 D1 + 4 KV）；令牌走 Pages secret DEV_STORE_TOKEN（绝不进仓库）。
+# 未配置令牌时该地址被忽略，角色事件镜像自动降级为空操作。
+DEV_STORE_URL = "https://vaimod-dev-store.frosty-block-97f4.workers.dev"

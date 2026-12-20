@@ -28,6 +28,7 @@ import {
   audit,
 } from '../auth.js';
 import { attachMedals } from '../medals.js';
+import { requirePerm, resolvePermissions } from '../permissions.js';
 
 const DUMMY_HASH =
   'pbkdf2_sha256$60000$00000000000000000000000000000000$' + '00'.repeat(32);
@@ -175,8 +176,15 @@ export async function login(ctx) {
   }
   await audit(env, request, row.id, 'auth.login', 'user', row.id, '');
   const outUser = await attachMedals(env, publicUser({ ...row, last_login_at: now }));
+  const grant = await resolvePermissions(env, row);
   // 独立管理后台（vmacp.pages.dev）跨站访问时使用 Bearer 令牌；普通网页登录仍只用 HttpOnly Cookie。
-  const payload = { ok: true, user: outUser };
+  const payload = {
+    ok: true,
+    user: outUser,
+    permissions: grant.permissions,
+    wildcard: grant.wildcard,
+    groups: grant.groups,
+  };
   if (body.admin === true) payload.token = sess.token;
   return json(
     payload,
@@ -201,7 +209,15 @@ export async function me(ctx) {
   if (!auth) {
     return json({ ok: false, error: '未登录', code: 'UNAUTHENTICATED', user: null }, 401);
   }
-  return ok({ user: await attachMedals(ctx.env, publicUser(auth.user)), client: auth.client });
+  const grant = await resolvePermissions(ctx.env, auth.user);
+  return ok({
+    user: await attachMedals(ctx.env, publicUser(auth.user)),
+    client: auth.client,
+    permissions: grant.permissions,
+    wildcard: grant.wildcard,
+    groups: grant.groups,
+    overrides: grant.overrides,
+  });
 }
 
 export async function listSessions(ctx) {
@@ -357,7 +373,7 @@ const BRIDGE_TTL = 300;
 
 export async function bridgeCreate(ctx) {
   const { env, request } = ctx;
-  const { user } = await requireUser(env, request, 'admin');
+  const { user } = await requirePerm(env, request, 'admin.access');
   await rateLimit(env, request, 'auth-bridge', 10, 3600);
   const key = randomToken(24);
   const hash = await sha256Hex(key);

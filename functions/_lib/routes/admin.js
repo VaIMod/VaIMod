@@ -1,6 +1,8 @@
 // 管理路由（v56 多库 + 增强）：概览、插件审核/屏蔽回收站/编辑删除/批量审核、用户、勋章、评价、媒体（DB_MEDIA+KV_MEDIA）、公告、审计（DB_AUDIT）
 import { ApiError, ok, readJson, assertSameSite, cleanString, parseIntRange } from '../http.js';
-import { requireUser, audit, revokeUserSessions, publicUser, ROLE_RANK } from '../auth.js';
+import { audit, revokeUserSessions, publicUser, ROLE_RANK } from '../auth.js';
+import { can, requirePerm, resolvePermissions } from '../permissions.js';
+import { groupsByUserIds } from '../rbac.js';
 import { rateLimit, randomId, validateHttpsUrl, turnstileDisabled } from '../security.js';
 import { parseTags, scanPluginCode, CATEGORIES, LICENSE_OPTIONS, MIN_VERSION_RE } from '../plugins.js';
 import { contentDb, mainDb, socialDb, mediaDb, auditDb, kvCache, findUsersByIds } from '../db.js';
@@ -105,7 +107,7 @@ async function attachOwners(env, rows) {
 
 export async function overview(ctx) {
   const { env, request } = ctx;
-  await requireUser(env, request, 'admin');
+  await requirePerm(env, request, 'admin.dashboard.view');
   const now = Math.floor(Date.now() / 1000);
   const dayStart = Math.floor(now / 86400) * 86400;
   const since = dayStart - 13 * 86400;
@@ -193,7 +195,7 @@ export async function overview(ctx) {
 
 export async function listPlugins(ctx) {
   const { env, request, url } = ctx;
-  await requireUser(env, request, 'admin');
+  await requirePerm(env, request, ['plugin.view', 'moderation.view']);
   const status = cleanString(url.searchParams.get('status') || '', 20);
   const trash = url.searchParams.get('trash') === '1' || status === 'trash';
   const q = cleanString(url.searchParams.get('q') || '', 60);
@@ -246,7 +248,7 @@ export async function listPlugins(ctx) {
 
 export async function getPlugin(ctx, id) {
   const { env, request } = ctx;
-  await requireUser(env, request, 'admin');
+  await requirePerm(env, request, ['plugin.view', 'moderation.view']);
   const cdb = contentDb(env);
   const row = await cdb.prepare('SELECT * FROM plugins WHERE id = ?').bind(id).first();
   if (!row) throw new ApiError(404, '插件不存在', 'NOT_FOUND');
@@ -275,11 +277,20 @@ const REVIEW_ACTIONS = ['approve', 'reject', 'offline', 'online', 'block', 'rest
 const BATCH_ACTIONS = [...REVIEW_ACTIONS, 'delete'];
 
 /** 单个插件审核动作（reviewPlugin 与 batchPlugins 共用） */
-async function applyReviewAction(env, actor, id, action, note) {
+const REVIEW_ACTION_PERM = {
+  approve: 'moderation.approve',
+  reject: 'moderation.reject',
+  offline: 'moderation.offline',
+  online: 'moderation.online',
+  block: 'moderation.block',
+  restore: 'moderation.restore',
+};
+
+async function applyReviewAction(env, actor, id, action, note, grant = null) {
   const db = contentDb(env);
   const row = await db.prepare('SELECT * FROM plugins WHERE id = ?').bind(id).first();
   if (!row) throw new ApiError(404, '插件不存在', 'NOT_FOUND');
-  if (row.owner_id === actor.id && actor.role !== 'security_admin') {
+  if (row.owner_id === actor.id && actor.role !== 'security_admin' && !(grant && can(grant, 'moderation.self.approve'))) {
     throw new ApiError(403, '不能审核自己上传的插件', 'SELF_REVIEW');
   }
   if (row.shielded && action !== 'restore' && action !== 'block') {
@@ -364,16 +375,16 @@ async function applyReviewAction(env, actor, id, action, note) {
 export async function reviewPlugin(ctx, id) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const auth = await requireUser(env, request, 'admin', { web: true });
-  await rateLimit(env, request, 'admin-review', 300, 3600);
-  const actor = auth.user;
   const body = await readJson(request, 10_000);
   const action = String(body.action || '');
   const note = cleanString(body.note ?? '', 500);
   if (!REVIEW_ACTIONS.includes(action)) {
     throw new ApiError(400, '未知审核动作', 'BAD_ACTION');
   }
-  const applied = await applyReviewAction(env, actor, id, action, note);
+  const auth = await requirePerm(env, request, REVIEW_ACTION_PERM[action], { web: true });
+  await rateLimit(env, request, 'admin-review', 300, 3600);
+  const actor = auth.user;
+  const applied = await applyReviewAction(env, actor, id, action, note, auth.grant);
   const freshPlugin = await auditBeforeFresh(
     env,
     request,
@@ -389,14 +400,13 @@ export async function reviewPlugin(ctx, id) {
 export async function batchPlugins(ctx) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user: actor } = await requireUser(env, request, 'admin', { web: true });
-  await rateLimit(env, request, 'admin-batch', 60, 3600);
   const body = await readJson(request, 60_000);
   const action = String(body.action || '');
   if (!BATCH_ACTIONS.includes(action)) throw new ApiError(400, '未知批量操作', 'BAD_ACTION');
-  if (action === 'delete' && !['super_admin', 'security_admin'].includes(actor.role)) {
-    throw new ApiError(403, '彻底删除需要超级管理员权限', 'FORBIDDEN');
-  }
+  const auth = await requirePerm(env, request, 'moderation.batch', { web: true });
+  await requirePerm(env, request, action === 'delete' ? 'plugin.delete.any' : REVIEW_ACTION_PERM[action], { web: true });
+  const actor = auth.user;
+  await rateLimit(env, request, 'admin-batch', 60, 3600);
   const note = cleanString(body.note ?? '', 500);
   if ((action === 'reject' || action === 'block') && !note) {
     throw new ApiError(400, action === 'reject' ? '请填写驳回原因' : '请填写屏蔽原因', 'NOTE_REQUIRED');
@@ -427,7 +437,7 @@ export async function batchPlugins(ctx) {
         results.push({ id, ok: true, slug: row.slug, freedBytes: freed, mediaDeleted: mdel, versionsDeleted: Number(purge?.versionsDeleted || 0) });
         await audit(env, request, actor.id, 'plugin.delete_admin', 'plugin', id, `${row.slug}@${row.version} | 释放 ${freed} 字节，媒体 ${mdel} 个`);
       } else {
-        const applied = await applyReviewAction(env, actor, id, action, note);
+        const applied = await applyReviewAction(env, actor, id, action, note, auth.grant);
         results.push({ id, ok: true, slug: applied.slug });
         await audit(env, request, actor.id, `plugin.${action}`, 'plugin', id, `${applied.slug}@${applied.row.version}${note ? ` | ${note}` : ''}`);
       }
@@ -489,7 +499,7 @@ function validatePluginEdit(body) {
 export async function updatePlugin(ctx, id) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user: actor } = await requireUser(env, request, 'admin', { web: true });
+  const { user: actor } = await requirePerm(env, request, 'plugin.edit.any', { web: true });
   await rateLimit(env, request, 'admin-plugin-edit', 120, 3600);
   const db = contentDb(env);
   const row = await db.prepare('SELECT * FROM plugins WHERE id = ?').bind(id).first();
@@ -511,7 +521,7 @@ export async function updatePlugin(ctx, id) {
 export async function deletePlugin(ctx, id) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user: actor } = await requireUser(env, request, 'super_admin', { web: true });
+  const { user: actor } = await requirePerm(env, request, 'plugin.delete.any', { web: true });
   await rateLimit(env, request, 'admin-plugin-delete', 60, 3600);
   const db = contentDb(env);
   const row = await db.prepare('SELECT * FROM plugins WHERE id = ?').bind(id).first();
@@ -543,7 +553,7 @@ export async function deletePlugin(ctx, id) {
 
 export async function listUsers(ctx) {
   const { env, request, url } = ctx;
-  await requireUser(env, request, 'admin');
+  await requirePerm(env, request, ['user.view', 'role.group.view']);
   const q = cleanString(url.searchParams.get('q') || '', 60);
   const page = parseIntRange(url.searchParams.get('page'), 1, 1, 500);
   const limit = 30;
@@ -593,12 +603,14 @@ export async function listUsers(ctx) {
     }
   }
   const medalMap = await listUserMedals(env, ids);
+  const groupMap = await groupsByUserIds(env, ids);
   return ok({
     items: list.map((r) => ({
       ...publicUser(r),
       banReason: r.ban_reason || '',
       pluginCount: counts.get(r.id) || 0,
       medals: medalMap.get(r.id) || [],
+      groups: groupMap.get(r.id) || [],
     })),
     total: Number(totalRow?.n || 0),
     page,
@@ -609,7 +621,7 @@ export async function listUsers(ctx) {
 export async function setUserRole(ctx, id) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user: actor } = await requireUser(env, request, 'super_admin', { web: true });
+  const { user: actor } = await requirePerm(env, request, 'user.role.assign', { web: true });
   await rateLimit(env, request, 'admin-role', 120, 3600);
   const body = await readJson(request, 10_000);
   const role = String(body.role || '');
@@ -635,7 +647,8 @@ export async function setUserRole(ctx, id) {
       throw new ApiError(403, '仅安全策略管理员可授予超级管理员', 'FORBIDDEN');
     }
   }
-  if (actorRank <= targetRank) {
+  // 基础管理员及以上仍遵守「不能调整同级或更高权限账号」；通过自定义身份组获得该权限的普通账号只受上面的超级管理员保护约束
+  if (actorRank <= targetRank && actorRank >= ROLE_RANK.admin) {
     throw new ApiError(403, '不能调整同级或更高权限账号的角色', 'FORBIDDEN');
   }
   const now = Math.floor(Date.now() / 1000);
@@ -649,11 +662,18 @@ export async function setUserRole(ctx, id) {
 export async function banUser(ctx, id) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user: actor } = await requireUser(env, request, 'super_admin', { web: true });
+  const auth = await requirePerm(env, request, ['user.ban', 'user.unban'], { web: true });
+  const actor = auth.user;
   await rateLimit(env, request, 'admin-ban', 120, 3600);
   const body = await readJson(request, 10_000);
   const banned = body.banned === true;
   const reason = cleanString(body.reason ?? '', 200);
+  if (banned && !can(auth.grant, 'user.ban')) {
+    throw new ApiError(403, '权限不足：需要「封禁用户」权限', 'PERMISSION_DENIED', { permission: 'user.ban' });
+  }
+  if (!banned && !can(auth.grant, 'user.unban')) {
+    throw new ApiError(403, '权限不足：需要「解除封禁」权限', 'PERMISSION_DENIED', { permission: 'user.unban' });
+  }
   if (id === actor.id) throw new ApiError(400, '不能封禁自己', 'SELF_BAN');
   const mdb = mainDb(env);
   const target = await mdb.prepare('SELECT * FROM users WHERE id = ?').bind(id).first();
@@ -663,6 +683,12 @@ export async function banUser(ctx, id) {
   }
   if (target.role === 'super_admin' && actor.role !== 'security_admin') {
     throw new ApiError(403, '仅安全策略管理员可处理超级管理员账号', 'FORBIDDEN');
+  }
+  if (banned && target.role !== 'security_admin') {
+    const targetGrant = await resolvePermissions(env, target);
+    if (can(targetGrant, 'user.ban.exempt')) {
+      throw new ApiError(403, '该账号持有「免疫封禁」权限，无法封禁', 'BAN_EXEMPT');
+    }
   }
   const now = Math.floor(Date.now() / 1000);
   const finalReason = banned ? reason || '违反社区规范' : null;
@@ -682,7 +708,7 @@ export async function banUser(ctx, id) {
 
 export async function listMedals(ctx) {
   const { env, request } = ctx;
-  await requireUser(env, request, 'admin');
+  await requirePerm(env, request, 'medal.view');
   const sdb = socialDb(env);
   const rows = await sdb
     .prepare(
@@ -704,7 +730,7 @@ export async function listMedals(ctx) {
 export async function createMedal(ctx) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user: actor } = await requireUser(env, request, 'super_admin', { web: true });
+  const { user: actor } = await requirePerm(env, request, 'medal.create', { web: true });
   await rateLimit(env, request, 'admin-medal', 120, 3600);
   const body = await readJson(request, 10_000);
   const input = validateMedalInput(body);
@@ -728,7 +754,7 @@ export async function createMedal(ctx) {
 export async function updateMedal(ctx, id) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user: actor } = await requireUser(env, request, 'super_admin', { web: true });
+  const { user: actor } = await requirePerm(env, request, 'medal.update', { web: true });
   await rateLimit(env, request, 'admin-medal', 120, 3600);
   const sdb = socialDb(env);
   const row = await sdb.prepare('SELECT * FROM medals WHERE id = ?').bind(id).first();
@@ -763,7 +789,7 @@ export async function updateMedal(ctx, id) {
 export async function deleteMedal(ctx, id) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user: actor } = await requireUser(env, request, 'super_admin', { web: true });
+  const { user: actor } = await requirePerm(env, request, 'medal.delete', { web: true });
   const sdb = socialDb(env);
   const row = await sdb.prepare('SELECT * FROM medals WHERE id = ?').bind(id).first();
   if (!row) throw new ApiError(404, '勋章不存在', 'NOT_FOUND');
@@ -777,7 +803,8 @@ export async function deleteMedal(ctx, id) {
 export async function setUserMedals(ctx, id) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user: actor } = await requireUser(env, request, 'admin', { web: true });
+  const auth = await requirePerm(env, request, ['medal.grant', 'medal.revoke'], { web: true });
+  const actor = auth.user;
   await rateLimit(env, request, 'admin-medal-grant', 300, 3600);
   const target = await mainDb(env).prepare('SELECT * FROM users WHERE id = ?').bind(id).first();
   if (!target) throw new ApiError(404, '用户不存在', 'NOT_FOUND');
@@ -785,6 +812,9 @@ export async function setUserMedals(ctx, id) {
   const action = String(body.action || '');
   const medalId = cleanString(String(body.medalId || ''), 40);
   if (action !== 'grant' && action !== 'revoke') throw new ApiError(400, '未知的勋章操作', 'BAD_ACTION');
+  if (!can(auth.grant, action === 'grant' ? 'medal.grant' : 'medal.revoke')) {
+    throw new ApiError(403, `权限不足：需要「${action === 'grant' ? '授予勋章' : '撤销勋章'}」权限`, 'PERMISSION_DENIED');
+  }
   const sdb = socialDb(env);
   const medal = await sdb.prepare('SELECT * FROM medals WHERE id = ?').bind(medalId).first();
   if (!medal) throw new ApiError(404, '勋章不存在', 'NOT_FOUND');
@@ -822,7 +852,7 @@ async function recomputeRating(db, pluginId) {
 
 export async function listReviews(ctx) {
   const { env, request, url } = ctx;
-  await requireUser(env, request, 'admin');
+  await requirePerm(env, request, 'rating.view');
   const q = cleanString(url.searchParams.get('q') || '', 60);
   const rating = parseIntRange(url.searchParams.get('rating'), 0, 0, 5);
   const page = parseIntRange(url.searchParams.get('page'), 1, 1, 1000);
@@ -891,7 +921,7 @@ export async function listReviews(ctx) {
 export async function deleteReview(ctx, id) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user: actor } = await requireUser(env, request, 'admin', { web: true });
+  const { user: actor } = await requirePerm(env, request, 'rating.delete.any', { web: true });
   await rateLimit(env, request, 'admin-review-delete', 120, 3600);
   const cdb = contentDb(env);
   const row = await cdb.prepare('SELECT * FROM plugin_reviews WHERE id = ?').bind(id).first();
@@ -915,7 +945,7 @@ export async function deleteReview(ctx, id) {
 
 export async function listMedia(ctx) {
   const { env, request, url } = ctx;
-  await requireUser(env, request, 'admin');
+  await requirePerm(env, request, 'media.view.any');
   const q = cleanString(url.searchParams.get('q') || '', 60);
   const kind = cleanString(url.searchParams.get('kind') || '', 20);
   const owner = cleanString(url.searchParams.get('owner') || '', 80);
@@ -1046,7 +1076,7 @@ export async function listMedia(ctx) {
 export async function deleteMedia(ctx, id) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user: actor } = await requireUser(env, request, 'admin', { web: true });
+  const { user: actor } = await requirePerm(env, request, 'media.delete.any', { web: true });
   await rateLimit(env, request, 'admin-media-delete', 120, 3600);
   const row = await readMediaMeta(env, id);
   if (!row) throw new ApiError(404, '图片不存在', 'NOT_FOUND');
@@ -1117,7 +1147,7 @@ function validateAnnouncement(body, { partial = false } = {}) {
 
 export async function listAnnouncements(ctx) {
   const { env, request } = ctx;
-  await requireUser(env, request, 'admin');
+  await requirePerm(env, request, 'announcement.view');
   const rows = await mainDb(env).prepare('SELECT * FROM announcements ORDER BY created_at DESC LIMIT 100').all();
   return ok({ items: (rows.results || []).map(publicAnnouncement) });
 }
@@ -1125,7 +1155,7 @@ export async function listAnnouncements(ctx) {
 export async function createAnnouncement(ctx) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user: actor } = await requireUser(env, request, 'admin', { web: true });
+  const { user: actor } = await requirePerm(env, request, 'announcement.create', { web: true });
   await rateLimit(env, request, 'admin-announce', 60, 3600);
   const body = await readJson(request, 20_000);
   const input = validateAnnouncement(body);
@@ -1154,7 +1184,7 @@ export async function createAnnouncement(ctx) {
 export async function updateAnnouncement(ctx, id) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user: actor } = await requireUser(env, request, 'admin', { web: true });
+  const { user: actor } = await requirePerm(env, request, 'announcement.update', { web: true });
   await rateLimit(env, request, 'admin-announce', 60, 3600);
   const mdb = mainDb(env);
   const row = await mdb.prepare('SELECT * FROM announcements WHERE id = ?').bind(id).first();
@@ -1175,7 +1205,7 @@ export async function updateAnnouncement(ctx, id) {
 export async function deleteAnnouncement(ctx, id) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user: actor } = await requireUser(env, request, 'admin', { web: true });
+  const { user: actor } = await requirePerm(env, request, 'announcement.delete', { web: true });
   await rateLimit(env, request, 'admin-announce', 60, 3600);
   const mdb = mainDb(env);
   const row = await mdb.prepare('SELECT * FROM announcements WHERE id = ?').bind(id).first();
@@ -1217,7 +1247,7 @@ function validateBanner(body, { partial = false } = {}) {
 
 export async function listBanners(ctx) {
   const { env, request } = ctx;
-  await requireUser(env, request, 'admin');
+  await requirePerm(env, request, 'banner.view');
   const rows = await mainDb(env).prepare('SELECT * FROM banners ORDER BY sort ASC, created_at DESC LIMIT 100').all();
   return ok({ items: (rows.results || []).map(publicBanner) });
 }
@@ -1225,7 +1255,7 @@ export async function listBanners(ctx) {
 export async function createBanner(ctx) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user: actor } = await requireUser(env, request, 'admin', { web: true });
+  const { user: actor } = await requirePerm(env, request, 'banner.create', { web: true });
   await rateLimit(env, request, 'admin-banner', 60, 3600);
   const body = await readJson(request, 20_000);
   const input = validateBanner(body);
@@ -1243,7 +1273,7 @@ export async function createBanner(ctx) {
 export async function updateBanner(ctx, id) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user: actor } = await requireUser(env, request, 'admin', { web: true });
+  const { user: actor } = await requirePerm(env, request, 'banner.update', { web: true });
   await rateLimit(env, request, 'admin-banner', 60, 3600);
   const mdb = mainDb(env);
   const row = await mdb.prepare('SELECT * FROM banners WHERE id = ?').bind(id).first();
@@ -1266,7 +1296,7 @@ export async function updateBanner(ctx, id) {
 export async function deleteBanner(ctx, id) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user: actor } = await requireUser(env, request, 'admin', { web: true });
+  const { user: actor } = await requirePerm(env, request, 'banner.delete', { web: true });
   await rateLimit(env, request, 'admin-banner', 60, 3600);
   const mdb = mainDb(env);
   const row = await mdb.prepare('SELECT * FROM banners WHERE id = ?').bind(id).first();
@@ -1281,7 +1311,7 @@ export async function deleteBanner(ctx, id) {
 /** 读取安全策略（当前仅人机验证总开关）。任何管理员可读 */
 export async function getSecuritySettings(ctx) {
   const { env, request } = ctx;
-  await requireUser(env, request, 'admin');
+  await requirePerm(env, request, 'security.settings.view');
   return ok({ turnstileEnabled: !(await turnstileDisabled(env)) });
 }
 
@@ -1289,10 +1319,7 @@ export async function getSecuritySettings(ctx) {
 export async function updateSecuritySettings(ctx) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user: actor } = await requireUser(env, request, 'admin', { web: true });
-  if (!['security_admin', 'super_admin'].includes(actor.role)) {
-    throw new ApiError(403, '仅安全策略管理员可以修改安全设置', 'FORBIDDEN');
-  }
+  const { user: actor } = await requirePerm(env, request, 'security.turnstile.toggle', { web: true });
   await rateLimit(env, request, 'admin-security', 20, 3600);
   const body = await readJson(request, 2000);
   const enabled = body.turnstileEnabled === true || body.turnstileEnabled === 'on';
@@ -1309,7 +1336,7 @@ export async function updateSecuritySettings(ctx) {
 export async function uploadAdminMedia(ctx) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
-  const { user: actor } = await requireUser(env, request, 'admin', { web: true });
+  const { user: actor } = await requirePerm(env, request, 'media.library.manage', { web: true });
   await rateLimit(env, request, 'admin-media-upload', 120, 3600);
   const body = await readJson(request, 3_000_000);
   const { mime, bytes } = decodeDataUrl(body.dataUrl);
@@ -1343,7 +1370,7 @@ export async function uploadAdminMedia(ctx) {
 
 export async function listAudit(ctx) {
   const { env, request, url } = ctx;
-  await requireUser(env, request, 'admin');
+  await requirePerm(env, request, 'audit.view');
   const limit = parseIntRange(url.searchParams.get('limit'), 50, 1, 120);
   const page = parseIntRange(url.searchParams.get('page'), 1, 1, 2000);
   const kind = cleanString(url.searchParams.get('kind') || '', 24);

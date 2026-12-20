@@ -3,6 +3,7 @@ import { ApiError, fail, json, SECURITY_HEADERS, corsHeadersFor, isAdminOrigin, 
 import * as authRoutes from './routes/auth.js';
 import * as pluginRoutes from './routes/plugins.js';
 import * as adminRoutes from './routes/admin.js';
+import * as rbacRoutes from './routes/rbac.js';
 
 function withHeaders(res, cors) {
   if (!(res instanceof Response)) return res;
@@ -179,7 +180,65 @@ export async function handleApi(ctx) {
         res = fail(404, '接口不存在', 'NOT_FOUND');
       }
     } else if (seg[0] === 'admin') {
-      if (seg[1] === 'overview' && seg.length === 2) {
+      if (seg[1] === 'permissions' && seg.length === 2) {
+        if (method !== 'GET') return methodNotAllowed();
+        res = await rbacRoutes.catalog(ctx);
+      } else if (seg[1] === 'dev-store' && seg.length === 2) {
+        if (method !== 'GET') return methodNotAllowed();
+        res = await rbacRoutes.devStoreRoute(ctx);
+      } else if (seg[1] === 'role-groups') {
+        // 身份组 / 权限组（v65）——固定子路径优先于 :id
+        if (seg.length === 2) {
+          if (method === 'GET') res = await rbacRoutes.listGroupsRoute(ctx);
+          else if (method === 'POST') res = await rbacRoutes.createGroupRoute(ctx);
+          else return methodNotAllowed();
+        } else if (seg.length === 3 && seg[2] === 'export') {
+          if (method !== 'GET') return methodNotAllowed();
+          res = await rbacRoutes.exportGroupsRoute(ctx);
+        } else if (seg.length === 3 && seg[2] === 'import') {
+          if (method !== 'POST') return methodNotAllowed();
+          res = await rbacRoutes.importGroupsRoute(ctx);
+        } else if (seg.length === 3 && seg[2] === 'events') {
+          if (method !== 'GET') return methodNotAllowed();
+          res = await rbacRoutes.eventsRoute(ctx);
+        } else if (seg.length === 3 && seg[2] === 'codes') {
+          if (method !== 'GET') return methodNotAllowed();
+          res = await rbacRoutes.listCodesRoute(ctx);
+        } else if (seg.length === 4 && seg[2] === 'codes' && seg[3] === 'redeem') {
+          if (method !== 'POST') return methodNotAllowed();
+          res = await rbacRoutes.redeemCodeRoute(ctx);
+        } else if (seg.length === 4 && seg[2] === 'codes') {
+          if (method !== 'DELETE') return methodNotAllowed();
+          res = await rbacRoutes.revokeCodeRoute(ctx, seg[3]);
+        } else if (seg.length === 3) {
+          if (method === 'GET') res = await rbacRoutes.getGroupRoute(ctx, seg[2]);
+          else if (method === 'PATCH' || method === 'PUT') res = await rbacRoutes.updateGroupRoute(ctx, seg[2]);
+          else if (method === 'DELETE') res = await rbacRoutes.deleteGroupRoute(ctx, seg[2]);
+          else return methodNotAllowed();
+        } else if (seg.length === 4 && seg[3] === 'copy') {
+          if (method !== 'POST') return methodNotAllowed();
+          res = await rbacRoutes.copyGroupRoute(ctx, seg[2]);
+        } else if (seg.length === 4 && seg[3] === 'members') {
+          if (method === 'GET') res = await rbacRoutes.listMembersRoute(ctx, seg[2]);
+          else if (method === 'POST') res = await rbacRoutes.assignMemberRoute(ctx, seg[2]);
+          else return methodNotAllowed();
+        } else if (seg.length === 5 && seg[3] === 'members') {
+          if (method !== 'DELETE') return methodNotAllowed();
+          res = await rbacRoutes.unassignMemberRoute(ctx, seg[2], seg[4]);
+        } else if (seg.length === 4 && seg[3] === 'codes') {
+          if (method !== 'POST') return methodNotAllowed();
+          res = await rbacRoutes.createCodeRoute(ctx, seg[2]);
+        } else {
+          res = fail(404, '接口不存在', 'NOT_FOUND');
+        }
+      } else if (seg[1] === 'users' && seg.length === 4 && seg[3] === 'grants') {
+        if (method !== 'GET') return methodNotAllowed();
+        res = await rbacRoutes.userGrantsRoute(ctx, seg[2]);
+      } else if (seg[1] === 'users' && seg.length === 4 && seg[3] === 'overrides') {
+        if (method === 'PUT' || method === 'POST') res = await rbacRoutes.setUserOverridesRoute(ctx, seg[2]);
+        else if (method === 'DELETE') res = await rbacRoutes.clearUserOverridesRoute(ctx, seg[2]);
+        else return methodNotAllowed();
+      } else if (seg[1] === 'overview' && seg.length === 2) {
         if (method !== 'GET') return methodNotAllowed();
         res = await adminRoutes.overview(ctx);
       } else if (seg[1] === 'plugins' && seg.length === 2) {

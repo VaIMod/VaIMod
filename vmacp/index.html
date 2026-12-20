@@ -11,8 +11,8 @@
 <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
 <script src="./assets/theme-init.js"></script>
 <script src="./assets/config.js"></script>
-<link rel="stylesheet" href="./assets/pm.css?v=64">
-<link rel="stylesheet" href="./assets/admin.css?v=64">
+<link rel="stylesheet" href="./assets/pm.css?v=65">
+<link rel="stylesheet" href="./assets/admin.css?v=65">
 </head>
 <body class="ac-body">
 <div id="acShell" class="ac-shell ac-gated">
@@ -26,16 +26,17 @@
     </div>
     <div class="ac-side-sub">ADMIN CONSOLE</div>
     <nav class="ac-nav" aria-label="后台导航">
-      <button type="button" class="ac-navitem on" data-nav="dashboard"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg><span class="ac-navlabel">概览</span></button>
-      <button type="button" class="ac-navitem" data-nav="plugins"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2 4.5 7.4v9.2L12 20.8l7.5-4.2V7.4L12 3.2Z"/><path d="M4.8 7.5 12 11.6l7.2-4.1M12 11.6v8.9"/></svg><span class="ac-navlabel">插件审核</span><span id="navPending" class="ac-nav-badge" hidden>0</span></button>
-      <button type="button" class="ac-navitem" data-nav="reviews"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-4 3.5V16H4z"/><path d="m12 8.2.9 1.9 2.1.3-1.5 1.5.4 2.1-1.9-1-1.9 1 .4-2.1-1.5-1.5 2.1-.3z"/></svg><span class="ac-navlabel">评价管理</span></button>
-      <button type="button" class="ac-navitem" data-nav="media"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.8"/><path d="m4 18 5-5 4 4 3-3 4 4"/></svg><span class="ac-navlabel">媒体管理</span></button>
-      <button type="button" class="ac-navitem" data-nav="users"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.2 20a5.8 5.8 0 0 1 11.6 0"/><path d="M16 5.2a3.2 3.2 0 0 1 0 5.6M17.4 14.6A5.4 5.4 0 0 1 20.8 20"/></svg><span class="ac-navlabel">用户管理</span></button>
-      <button type="button" class="ac-navitem" data-nav="medals"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="5"/><path d="M8.5 13.5 7 21l5-2.5L17 21l-1.5-7.5"/></svg><span class="ac-navlabel">勋章管理</span></button>
-      <button type="button" class="ac-navitem" data-nav="banners"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m4 16 4.5-4.5 3 3 3-3L20 17"/><circle cx="9" cy="9.5" r="1.4"/></svg><span class="ac-navlabel">首页 Banner</span></button>
-      <button type="button" class="ac-navitem" data-nav="announcements"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4l2 1h2v4h2v-4h2l6 3V6l-6 3H6z"/></svg><span class="ac-navlabel">公告管理</span></button>
-      <button type="button" class="ac-navitem" data-nav="audit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h6M9 16h6"/></svg><span class="ac-navlabel">审计日志</span></button>
-      <button type="button" class="ac-navitem" data-nav="security"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5.5c0 4.3 2.9 8.3 7 9.5 4.1-1.2 7-5.2 7-9.5V6l-7-3Z"/><path d="m9.2 12 2 2 3.6-3.8"/></svg><span class="ac-navlabel">安全策略</span></button>
+      <button type="button" class="ac-navitem on" data-nav="dashboard" data-perm="admin.dashboard.view"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg><span class="ac-navlabel">概览</span></button>
+      <button type="button" class="ac-navitem" data-nav="plugins" data-perm="plugin.view,moderation.view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2 4.5 7.4v9.2L12 20.8l7.5-4.2V7.4L12 3.2Z"/><path d="M4.8 7.5 12 11.6l7.2-4.1M12 11.6v8.9"/></svg><span class="ac-navlabel">插件审核</span><span id="navPending" class="ac-nav-badge" hidden>0</span></button>
+      <button type="button" class="ac-navitem" data-nav="reviews" data-perm="rating.view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-4 3.5V16H4z"/><path d="m12 8.2.9 1.9 2.1.3-1.5 1.5.4 2.1-1.9-1-1.9 1 .4-2.1-1.5-1.5 2.1-.3z"/></svg><span class="ac-navlabel">评价管理</span></button>
+      <button type="button" class="ac-navitem" data-nav="media" data-perm="media.view.any,media.library.manage"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.8"/><path d="m4 18 5-5 4 4 3-3 4 4"/></svg><span class="ac-navlabel">媒体管理</span></button>
+      <button type="button" class="ac-navitem" data-nav="users" data-perm="user.view,role.group.view"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.2 20a5.8 5.8 0 0 1 11.6 0"/><path d="M16 5.2a3.2 3.2 0 0 1 0 5.6M17.4 14.6A5.4 5.4 0 0 1 20.8 20"/></svg><span class="ac-navlabel">用户管理</span></button>
+      <button type="button" class="ac-navitem" data-nav="roles" data-perm="role.group.view"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="3.2"/><path d="m10.4 12.6 8-8M15 8l2.6 2.6M18 5l2 2"/></svg><span class="ac-navlabel">身份组</span><span id="navRoleCount" class="ac-nav-badge" hidden>0</span></button>
+      <button type="button" class="ac-navitem" data-nav="medals" data-perm="medal.view"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="9" r="5"/><path d="M8.5 13.5 7 21l5-2.5L17 21l-1.5-7.5"/></svg><span class="ac-navlabel">勋章管理</span></button>
+      <button type="button" class="ac-navitem" data-nav="banners" data-perm="banner.view"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m4 16 4.5-4.5 3 3 3-3L20 17"/><circle cx="9" cy="9.5" r="1.4"/></svg><span class="ac-navlabel">首页 Banner</span></button>
+      <button type="button" class="ac-navitem" data-nav="announcements" data-perm="announcement.view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4l2 1h2v4h2v-4h2l6 3V6l-6 3H6z"/></svg><span class="ac-navlabel">公告管理</span></button>
+      <button type="button" class="ac-navitem" data-nav="audit" data-perm="audit.view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h6M9 16h6"/></svg><span class="ac-navlabel">审计日志</span></button>
+      <button type="button" class="ac-navitem" data-nav="security" data-perm="security.settings.view"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5.5c0 4.3 2.9 8.3 7 9.5 4.1-1.2 7-5.2 7-9.5V6l-7-3Z"/><path d="m9.2 12 2 2 3.6-3.8"/></svg><span class="ac-navlabel">安全策略</span></button>
     </nav>
     <div class="ac-side-foot">
       <button type="button" id="goMainLogin" class="ac-navitem" title="用当前管理员账号一键登录主站插件集市"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg><span class="ac-navlabel">一键登录主站</span></button>
@@ -138,6 +139,57 @@
           </div>
           <div id="userList" class="ac-table ac-users" aria-live="polite"></div>
           <div id="userPager" class="pm-pager"></div>
+        </section>
+
+        <section id="page-roles" class="ac-page" hidden>
+          <div class="ac-page-head">
+            <div>
+              <h2 class="ac-section-title">身份组与权限</h2>
+              <p>从细粒度权限目录中自由组合出自定义身份组，创建后可将身份组分配给任意账户（成员关系即时生效，无需重新登录）。支持授权码加入、用户级权限覆盖、导入导出与权限变更记录；内置角色是系统默认权限基线，身份组在其之上追加权限。</p>
+            </div>
+            <div class="ac-ud-row ac-role-tools">
+              <button type="button" id="refreshRolesBtn" class="pm-btn pm-btn-ghost pm-btn-sm">刷新</button>
+              <button type="button" id="exportGroupsBtn" class="pm-btn pm-btn-ghost pm-btn-sm">导出 JSON</button>
+              <button type="button" id="importGroupsBtn" class="pm-btn pm-btn-ghost pm-btn-sm">导入 JSON</button>
+              <button type="button" id="newGroupBtn" class="pm-btn pm-btn-primary pm-btn-sm">新建身份组</button>
+              <input type="file" id="importGroupsFile" accept="application/json,.json" hidden>
+            </div>
+          </div>
+
+          <div id="roleStats" class="ac-stats ac-role-stats" aria-live="polite"></div>
+
+          <div class="ac-card ac-role-card">
+            <div class="ac-card-head">
+              <h3>身份组</h3>
+              <span id="roleGroupHint" class="ac-hint">正在加载…</span>
+            </div>
+            <div id="roleGroupList" class="ac-role-grid" aria-live="polite"></div>
+          </div>
+
+          <div class="ac-grid-2 ac-role-bottom">
+            <div class="ac-card">
+              <div class="ac-card-head">
+                <h3>授权码</h3>
+                <span class="ac-hint">凭码兑换后自动加入对应身份组</span>
+              </div>
+              <div id="roleCodeForm" class="ac-role-code-form"></div>
+              <div id="roleCodeShown" class="ac-code-shown" hidden></div>
+              <div id="roleCodeList" class="ac-table ac-role-codes" aria-live="polite"></div>
+              <div id="roleRedeemBox" class="ac-role-redeem" hidden>
+                <input id="redeemCodeInput" maxlength="40" placeholder="输入授权码，例如 ABCD-EFGH-JKLM-NPQR" aria-label="授权码" autocomplete="off">
+                <input id="redeemTargetInput" maxlength="80" placeholder="目标用户 ID（留空兑换给当前账号）" aria-label="目标用户 ID（可选）" autocomplete="off">
+                <button type="button" id="redeemCodeBtn" class="pm-btn pm-btn-primary pm-btn-sm">兑换授权码</button>
+              </div>
+              <p class="ac-hint" style="margin-top:10px">授权码只保存摘要，生成后仅显示一次；默认一次性有效，可在生成时设置可用次数与有效期。</p>
+            </div>
+            <div class="ac-card">
+              <div class="ac-card-head">
+                <h3>权限变更记录</h3>
+                <span class="ac-hint">最近 60 条身份组与权限变更</span>
+              </div>
+              <div id="roleEventList" class="ac-feed" aria-live="polite"></div>
+            </div>
+          </div>
         </section>
 
         <section id="page-medals" class="ac-page" hidden>
@@ -389,6 +441,61 @@
   </div>
 </dialog>
 
-<script type="module" src="./assets/admin.js?v=64"></script>
+<dialog id="groupDialog" class="pm-dialog pm-dialog-wide">
+  <div class="pm-dialog-card">
+    <button type="button" class="pm-close" id="groupClose" aria-label="关闭">×</button>
+    <h2 id="groupDialogTitle" class="pm-dialog-title">新建身份组</h2>
+    <form id="groupForm" class="pm-form ac-group-form">
+      <input type="hidden" name="id" value="">
+      <div class="ac-edit-grid">
+        <label class="pm-field"><span>身份组名称 *（2-24 字符）</span><input name="name" maxlength="24" required placeholder="例如：插件审核员"></label>
+        <label class="pm-field"><span>徽章字样（可选，1-2 字符）</span><input name="badge" maxlength="2" placeholder="例如：M"></label>
+        <label class="pm-field span2"><span>说明（可选，160 字符内）</span><input name="description" maxlength="160" placeholder="这个身份组的职责或权限范围"></label>
+        <div class="pm-field"><span>颜色标记</span><div id="groupColors" class="ac-color-pick" role="radiogroup" aria-label="身份组颜色"></div></div>
+        <label class="pm-field"><span>优先级（数字越大越靠前）</span><input name="priority" type="number" min="-999" max="999" value="0"></label>
+        <label class="pm-field span2"><span>从模板快速填入（可选，会覆盖当前权限选择）</span>
+          <select id="groupTemplateSelect"><option value="">不使用模板</option></select>
+        </label>
+      </div>
+      <div class="ac-perm-head">
+        <div>
+          <strong>权限选择</strong>
+          <span id="permCount" class="ac-hint">已选 0 项</span>
+        </div>
+        <div class="ac-perm-tools">
+          <input id="permSearch" type="search" placeholder="搜索权限名称 / key" aria-label="搜索权限">
+          <button type="button" id="permClearBtn" class="pm-btn pm-btn-ghost pm-btn-sm">清空已选</button>
+        </div>
+      </div>
+      <div id="permPicker" class="ac-perm-picker"></div>
+      <div class="ac-ud-row">
+        <button type="submit" class="pm-btn pm-btn-primary" id="groupSaveBtn">保存身份组</button>
+        <button type="button" class="pm-btn pm-btn-ghost" id="groupCancelBtn">取消</button>
+      </div>
+      <p id="groupFormMsg" class="pm-error" role="alert" hidden></p>
+    </form>
+  </div>
+</dialog>
+
+<dialog id="membersDialog" class="pm-dialog pm-dialog-wide">
+  <div class="pm-dialog-card">
+    <button type="button" class="pm-close" id="membersClose" aria-label="关闭">×</button>
+    <h2 id="membersTitle" class="pm-dialog-title">身份组成员</h2>
+    <p id="membersSub" class="pm-hint"></p>
+    <div id="memberAddBox" class="ac-member-add">
+      <input id="memberUserInput" maxlength="80" placeholder="用户名（@name）或用户 ID" aria-label="要分配的用户" autocomplete="off">
+      <input id="memberNoteInput" maxlength="100" placeholder="备注（可选）" aria-label="分配备注" autocomplete="off">
+      <input id="memberExpireInput" type="datetime-local" aria-label="到期时间（可选）" title="到期时间（可选，留空表示永久有效）">
+      <button type="button" id="memberAddBtn" class="pm-btn pm-btn-primary pm-btn-sm">分配到该身份组</button>
+    </div>
+    <p id="memberMsg" class="pm-error" role="alert" hidden></p>
+    <div id="memberList" class="ac-member-list" aria-live="polite"></div>
+    <div class="ac-ud-row" style="margin-top:10px">
+      <button type="button" id="membersCloseBtn" class="pm-btn pm-btn-ghost">关闭</button>
+    </div>
+  </div>
+</dialog>
+
+<script type="module" src="./assets/admin.js?v=65"></script>
 </body>
 </html>
