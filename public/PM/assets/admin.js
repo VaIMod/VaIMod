@@ -44,9 +44,6 @@ const PAGES = {
   notify: { title: '通知与私信', sub: '向全站 / 角色 / 指定用户发送通知，管理模板与发送记录' },
   support: { title: '客服工单', sub: '工单处理、回复、指派、快捷回复与待办统计' },
   analytics: { title: '数据分析', sub: '用户、插件、社区与审计的综合趋势与报表导出' },
-  integration: { title: '开放平台', sub: 'OAuth 应用、Webhook 与 API Key 管理' },
-  developer: { title: '开发者工具', sub: 'CLI / API 令牌、插件模板、源码安全校验与 Webhook 测试' },
-  system: { title: '系统运维', sub: '站点设置、功能开关、缓存清理、KV 查看、任务与快照' },
 };
 
 const ACTION_LABELS = {

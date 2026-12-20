@@ -1,7 +1,6 @@
-// 开放平台 v1 只读接口（v69）——挂载在 /PM/api/v1/* 下
-// 鉴权：Authorization: Bearer <API Key>（在「开放平台」用 vmk_ 前缀的 API Key，或 vmdk_ 前缀的 API 令牌）
-// 范围：Key 的 scopes 为空 = 允许全部只读范围；否则需包含对应 scope（community.read / docs.read）
-// 限流：每个 Key 每分钟 60 次（KV 计数），超限返回 429 RATE_LIMITED
+// 开放平台 v1 只读接口（v70）——挂载在 /PM/api/v1/* 下
+// 接入方式：无需鉴权，直接 GET；只提供读取 VaIMod 生态数据的只读接口，不提供任何写入或回调能力
+// 限流：每个 IP 每分钟 60 次（KV 计数），超限返回 429 RATE_LIMITED
 // 数据来自 Dev 账户 D1（community / ext / modules），与管理后台、用户中心同一份数据
 import { ApiError, ok, cleanString, parseIntRange } from '../http.js';
 import { rateLimit } from '../security.js';
@@ -50,74 +49,12 @@ function postOut(r, opts = {}) {
   };
 }
 
-/** 校验 API Key / API 令牌并做限流；返回 { row, kind, scopes } */
-async function authenticate(ctx, scope) {
-  const { env, request } = ctx;
-  const raw = (request.headers.get('Authorization') || '').trim();
-  const m = /^Bearer\s+(\S+)$/i.exec(raw);
-  if (!m) {
-    throw new ApiError(401, '缺少 Authorization: Bearer <API Key> 请求头', 'UNAUTHENTICATED');
-  }
-  const token = m[1];
-  let row = null;
-  let kind = 'key';
-  if (token.startsWith('vmk_')) {
-    row = await dsQuery(env, 'modules', 'SELECT * FROM integration_api_keys WHERE secret = ?', [token], 'first');
-    if (!row || row.status !== 'active') throw new ApiError(401, 'API Key 无效或已吊销', 'UNAUTHENTICATED');
-  } else if (token.startsWith('vmdk_')) {
-    row = await dsQuery(env, 'modules', "SELECT * FROM developer_tokens WHERE token = ? AND kind = 'api'", [token], 'first');
-    if (!row || row.status !== 'active') throw new ApiError(401, 'API 令牌无效或已吊销', 'UNAUTHENTICATED');
-    kind = 'token';
-  } else {
-    throw new ApiError(401, 'API Key 格式无效', 'UNAUTHENTICATED');
-  }
-
-  await rateLimit(env, request, 'openapi-v1', RATE_LIMIT, RATE_WINDOW, row.id);
-
-  try {
-    await dsQuery(env, 'modules', kind === 'key'
-      ? 'UPDATE integration_api_keys SET last_used_at = ? WHERE id = ?'
-      : 'UPDATE developer_tokens SET last_used_at = ? WHERE id = ?', [nowSec(), row.id], 'run');
-  } catch {
-    /* 记录最近使用时间失败不影响调用 */
-  }
-
-  const scopes = safeJson(row.scopes, []).filter((s) => typeof s === 'string');
-  if (scope && scopes.length > 0 && !scopes.includes(scope) && !scopes.includes('*')) {
-    throw new ApiError(403, `该凭据没有 ${scope} 权限范围`, 'SCOPE_DENIED', { scope });
-  }
-  return { row, kind, scopes };
-}
-
-async function ownerOf(ctx, userId) {
-  try {
-    if (!ctx.env.DB) return null;
-    const u = await ctx.env.DB.prepare('SELECT username, display_name FROM users WHERE id = ?').bind(userId).first();
-    if (!u) return null;
-    return { username: u.username, displayName: u.display_name || u.username };
-  } catch {
-    return null;
-  }
-}
-
-async function me(ctx) {
-  const creds = await authenticate(ctx, '');
-  const owner = await ownerOf(ctx, creds.row.user_id);
-  return ok({
-    credential: {
-      type: creds.kind === 'key' ? 'api_key' : 'api_token',
-      name: creds.row.name,
-      prefix: creds.kind === 'key' ? (creds.row.prefix || '') : (creds.row.prefix || ''),
-      scopes: creds.scopes,
-      createdAt: creds.row.created_at,
-    },
-    owner,
-    rateLimit: { limit: RATE_LIMIT, windowSeconds: RATE_WINDOW },
-  });
+/** 按 IP 限流：每分钟 60 次 */
+async function guardRate(ctx) {
+  await rateLimit(ctx.env, ctx.request, 'openapi-v1', RATE_LIMIT, RATE_WINDOW);
 }
 
 async function listPosts(ctx) {
-  await authenticate(ctx, 'community.read');
   const { env } = ctx;
   const sp = ctx.url.searchParams;
   const page = parseIntRange(sp.get('page'), 1, 1, 500);
@@ -148,7 +85,6 @@ async function listPosts(ctx) {
 }
 
 async function getPost(ctx, id) {
-  await authenticate(ctx, 'community.read');
   const { env } = ctx;
   const pid = cleanString(String(id || ''), 80);
   const row = await dsQuery(env, 'community', 'SELECT * FROM community_posts WHERE id = ?', [pid], 'first');
@@ -178,13 +114,11 @@ async function getPost(ctx, id) {
 }
 
 async function listCategories(ctx) {
-  await authenticate(ctx, 'community.read');
   const rows = await dsQuery(ctx.env, 'community', "SELECT category, COUNT(*) AS n FROM community_posts WHERE status = 'published' GROUP BY category ORDER BY n DESC LIMIT 20");
   return ok({ items: rows.map((r) => ({ id: r.category, count: Number(r.n || 0) })) });
 }
 
 async function listEvents(ctx) {
-  await authenticate(ctx, 'community.read');
   const rows = await dsQuery(ctx.env, 'ext', "SELECT id, title, summary, cover, location, mode, starts_at, ends_at, enroll_deadline, max_enroll, enrolled, status, created_at FROM community_events WHERE status = 'published' ORDER BY starts_at DESC LIMIT 50");
   return ok({
     items: rows.map((r) => ({
@@ -206,7 +140,6 @@ async function listEvents(ctx) {
 }
 
 async function listWorks(ctx) {
-  await authenticate(ctx, 'community.read');
   const limit = parseIntRange(ctx.url.searchParams.get('limit'), 30, 1, 60);
   const rows = await dsQuery(
     ctx.env,
@@ -233,7 +166,6 @@ async function listWorks(ctx) {
 }
 
 async function listPolls(ctx) {
-  await authenticate(ctx, 'community.read');
   const now = nowSec();
   const rows = await dsQuery(ctx.env, 'ext', "SELECT * FROM community_polls WHERE status = 'open' ORDER BY created_at DESC LIMIT 30");
   const items = [];
@@ -255,7 +187,6 @@ async function listPolls(ctx) {
 }
 
 async function listDocs(ctx) {
-  await authenticate(ctx, 'docs.read');
   const { env } = ctx;
   const sp = ctx.url.searchParams;
   const page = parseIntRange(sp.get('page'), 1, 1, 200);
@@ -301,7 +232,6 @@ async function listDocs(ctx) {
 }
 
 async function getDoc(ctx, key) {
-  await authenticate(ctx, 'docs.read');
   const { env } = ctx;
   const k = cleanString(String(key || ''), 120);
   if (!k) throw new ApiError(400, '缺少文档标识', 'BAD_REQUEST');
@@ -331,7 +261,6 @@ async function getDoc(ctx, key) {
 }
 
 const ENDPOINTS = [
-  'GET /PM/api/v1/me',
   'GET /PM/api/v1/community/posts',
   'GET /PM/api/v1/community/posts/:id',
   'GET /PM/api/v1/community/categories',
@@ -348,9 +277,17 @@ export async function handlePublicApi(ctx, rest, method) {
     throw new ApiError(405, '开放平台 v1 目前只提供 GET 接口', 'METHOD_NOT_ALLOWED');
   }
   if (rest.length === 0) {
-    return ok({ service: 'vaimod-openapi', version: 'v1', docs: 'https://vaimod.pages.dev/PM/open/', endpoints: ENDPOINTS });
+    return ok({
+      service: 'vaimod-openapi',
+      version: 'v1',
+      auth: 'none',
+      access: 'read-only',
+      rateLimit: { limit: RATE_LIMIT, windowSeconds: RATE_WINDOW, by: 'ip' },
+      docs: 'https://vaimod.pages.dev/PM/open/',
+      endpoints: ENDPOINTS,
+    });
   }
-  if (head === 'me' && !a) return me(ctx);
+  await guardRate(ctx);
   if (head === 'community') {
     if (a === 'posts' && !b) return listPosts(ctx);
     if (a === 'posts' && b) return getPost(ctx, b);

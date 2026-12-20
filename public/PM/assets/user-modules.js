@@ -17,7 +17,6 @@ const STATUS_LABEL = {
 const TICKET_CATS = [['general', '综合咨询'], ['account', '账号与登录'], ['plugin', '插件与审核'], ['community', '社区与内容'], ['bug', '故障反馈'], ['other', '其他']];
 const WORK_KINDS = [['plugin', '插件'], ['theme', '主题'], ['script', '脚本'], ['doc', '文档'], ['other', '其他']];
 const POST_CATS = [['general', '综合讨论'], ['help', '求助'], ['share', '经验分享'], ['showcase', '作品展示'], ['bug', '问题反馈'], ['guide', '教程']];
-const SCOPE_LABEL = { 'community.read': '读取社区内容', 'docs.read': '读取帮助文档' };
 
 // ---------------- 基础组件 ----------------
 
@@ -1032,14 +1031,24 @@ async function initNotifications(host) {
     view.appendChild(loadingBox());
     const data = await api('/uc/notifications?page=1&limit=50');
     clear(view);
-    view.appendChild(pageHead(`我的通知（未读 ${data.unread} 条）`, '全站公告和个人通知，已读状态按账号记录。',
-      data.unread > 0 ? btn('全部标记已读', 'pm-btn pm-btn-sm', async () => {
+    const headActions = el('div', { class: 'uc-actions' });
+    if (data.unread > 0) {
+      headActions.appendChild(btn('全部标记已读', 'pm-btn pm-btn-sm', async () => {
         try {
           const r = await api('/uc/notifications/read-all', { method: 'POST', body: {} });
           toast(`已将 ${r.marked} 条标记为已读`);
           draw();
         } catch (e) { toast((e && e.message) || '操作失败', 'err'); }
-      }) : null));
+      }));
+    }
+    headActions.appendChild(btn('清空已读', 'pm-btn pm-btn-sm pm-btn-ghost', async () => {
+      try {
+        const r = await api('/uc/notifications/clear-read', { method: 'POST', body: {} });
+        toast(`已清空 ${r.cleared} 条已读通知`);
+        draw();
+      } catch (e) { toast((e && e.message) || '操作失败', 'err'); }
+    }));
+    view.appendChild(pageHead(`我的通知（未读 ${data.unread} 条）`, '全站公告和个人通知，已读状态按账号记录。可以逐条删除，也可以清空已读。', headActions));
     if (!data.items.length) { view.appendChild(emptyBox('暂时没有通知。')); return; }
     const list = el('div', { class: 'uc-list' });
     for (const n of data.items) {
@@ -1052,6 +1061,18 @@ async function initNotifications(host) {
         ),
         el('p', { class: 'uc-notice-body', text: n.body || '' }),
         el('div', { class: 'uc-meta' }, el('span', { text: fmtTime(n.createdAt) }), n.readAt ? el('span', { text: '已读于 ' + fmtTime(n.readAt) }) : (unread ? el('span', { class: 'uc-unread-tip', text: '点击标为已读' }) : null)),
+      );
+      node.appendChild(
+        el('div', { class: 'uc-actions' },
+          btn('删除', 'pm-btn pm-btn-sm pm-btn-ghost', async (e) => {
+            if (e && e.stopPropagation) e.stopPropagation();
+            try {
+              await api(`/uc/notifications/${encodeURIComponent(n.id)}`, { method: 'DELETE' });
+              toast('已删除');
+              draw();
+            } catch (err) { toast((err && err.message) || '删除失败', 'err'); }
+          }),
+        ),
       );
       if (unread) {
         node.addEventListener('click', async () => {
@@ -1201,10 +1222,12 @@ const OPEN_DOCS = [
   {
     id: 'overview', nav: '概述', title: 'VaIMod 开放平台 API v1',
     md: [
-      '用 API Key 读取 VaIMod 社区与帮助文档的公开数据。接口全部为 `GET`，返回 JSON。',
+      '开放接口用来读取 VaIMod 生态的公开数据：社区帖子、活动、作品、投票和帮助文档。全部是 `GET` 只读接口，返回 JSON。',
       '',
       '- Base URL：`https://vaimod.pages.dev/PM/api/v1`',
-      '- 认证：请求头 `Authorization: Bearer <API Key>`',
+      '- 认证：不需要。直接请求即可',
+      '- 写入与回调：不提供。没有密钥、没有 Webhook，只有数据读取',
+      '- 限流：每个 IP 每分钟 60 次，超出返回 `429 RATE_LIMITED`',
       '- 时间字段：Unix 时间戳（秒）',
       '- 响应信封：成功 `{"ok": true, ...}`；失败 `{"ok": false, "error": "说明", "code": "错误码"}`',
       '',
@@ -1212,7 +1235,7 @@ const OPEN_DOCS = [
       '',
       '| 方法 | 路径 | 说明 |',
       '| --- | --- | --- |',
-      '| GET | `/me` | 当前 Key 的信息与所属账号 |',
+      '| GET | `/` | 服务信息与接口清单 |',
       '| GET | `/community/posts` | 帖子列表 |',
       '| GET | `/community/posts/:id` | 帖子正文与评论 |',
       '| GET | `/community/categories` | 帖子分类计数 |',
@@ -1221,34 +1244,12 @@ const OPEN_DOCS = [
       '| GET | `/community/polls` | 进行中的投票及票数 |',
       '| GET | `/docs` | 帮助文档列表 |',
       '| GET | `/docs/:idOrSlug` | 帮助文档正文 |',
-    ].join('\n'),
-  },
-  {
-    id: 'auth', nav: '认证与限流', title: '认证与限流',
-    md: [
-      '### 创建 API Key',
       '',
-      '打开「开放平台 → API Key → 创建 API Key」，填写名称与权限范围。创建后在列表中点击「显示」或「复制」即可拿到完整密钥（`vmk_` 开头）。',
-      '',
-      '### 权限范围（scopes）',
-      '',
-      '| Scope | 允许访问 |',
-      '| --- | --- |',
-      '| `community.read` | `/community/*` 下的全部接口 |',
-      '| `docs.read` | `/docs` 与 `/docs/:idOrSlug` |',
-      '',
-      '创建时留空表示允许全部只读范围。Key 的 scopes 不含某个范围时，访问对应接口返回 `403 SCOPE_DENIED`。',
-      '',
-      '### 请求示例',
+      '快速试一下：',
       '',
       '~~~bash',
-      'curl -H "Authorization: Bearer vmk_your_key" \\',
-      '  "https://vaimod.pages.dev/PM/api/v1/community/posts?limit=5&sort=latest"',
+      'curl "https://vaimod.pages.dev/PM/api/v1/community/posts?limit=5&sort=latest"',
       '~~~',
-      '',
-      '### 限流',
-      '',
-      '每个 Key 每分钟最多 60 次请求，超出返回 `429 RATE_LIMITED`。Key 被轮换或吊销后旧密钥立即失效。',
     ].join('\n'),
   },
   {
@@ -1257,17 +1258,15 @@ const OPEN_DOCS = [
       '错误响应示例：',
       '',
       '~~~json',
-      '{ "ok": false, "error": "该凭据没有 docs.read 权限范围", "code": "SCOPE_DENIED", "scope": "docs.read" }',
+      '{ "ok": false, "error": "接口不存在", "code": "NOT_FOUND" }',
       '~~~',
       '',
       '| HTTP | code | 说明 |',
       '| --- | --- | --- |',
-      '| 401 | `UNAUTHENTICATED` | 缺少 Authorization 头，或 Key 无效/已吊销 |',
-      '| 403 | `SCOPE_DENIED` | Key 没有该接口需要的 scope |',
-      '| 404 | `NOT_FOUND` | 资源不存在或未公开（草稿、隐藏、已删除的内容不返回） |',
-      '| 405 | `METHOD_NOT_ALLOWED` | 使用了 GET 以外的方法 |',
+      '| 404 | `NOT_FOUND` | 路径不存在，或内容未公开（草稿、隐藏、已删除的不返回） |',
+      '| 405 | `METHOD_NOT_ALLOWED` | 只支持 GET，用了其它方法 |',
       '| 429 | `RATE_LIMITED` | 超过每分钟 60 次 |',
-      '| 502/503 | `DEV_STORE_UNAVAILABLE` | 存储节点暂时不可用，可稍后重试 |',
+      '| 502/503 | `DEV_STORE_UNAVAILABLE` | 存储节点暂时不可用，稍后重试 |',
     ].join('\n'),
   },
   {
@@ -1286,8 +1285,7 @@ const OPEN_DOCS = [
       '| `sort` | query | `latest` | `latest` 最新 / `hot` 热门 |',
       '',
       '~~~bash',
-      'curl -H "Authorization: Bearer vmk_your_key" \\',
-      '  "https://vaimod.pages.dev/PM/api/v1/community/posts?category=general&sort=hot&limit=10"',
+      'curl "https://vaimod.pages.dev/PM/api/v1/community/posts?category=general&sort=hot&limit=10"',
       '~~~',
       '',
       '~~~json',
@@ -1315,8 +1313,7 @@ const OPEN_DOCS = [
       '返回 `item`（含完整 `body`）与 `comments`。每次请求 `views` 加 1。',
       '',
       '~~~bash',
-      'curl -H "Authorization: Bearer vmk_your_key" \\',
-      '  "https://vaimod.pages.dev/PM/api/v1/community/posts/post_abc123"',
+      'curl "https://vaimod.pages.dev/PM/api/v1/community/posts/post_abc123"',
       '~~~',
       '',
       '### GET /community/categories',
@@ -1362,104 +1359,16 @@ const OPEN_DOCS = [
       '~~~',
     ].join('\n'),
   },
-  {
-    id: 'webhook', nav: 'Webhook', title: 'Webhook 事件',
-    md: [
-      '配置 Webhook 后，下面的事件发生时会向你的回调地址发送 `POST` 请求：',
-      '',
-      '| 事件 | 触发时机 |',
-      '| --- | --- |',
-      '| `community.post.created` | 你发布新帖子后（草稿不触发） |',
-      '| `community.comment.created` | 你在帖子下发表评论后 |',
-      '| `webhook.test` | 在开放平台点击「发送测试」 |',
-      '',
-      '创建 Webhook 时「订阅事件」留空表示接收该账号的全部事件。',
-      '',
-      '### 请求格式',
-      '',
-      '请求头：',
-      '',
-      '- `Content-Type: application/json`',
-      '- `X-VaIMod-Event: community.post.created`',
-      '- `X-VaIMod-Signature: sha256=<hex>`（用 Webhook 的签名 Secret 对原始请求体做 HMAC-SHA256）',
-      '',
-      '正文：',
-      '',
-      '~~~json',
-      '{',
-      '  "id": "evt_xxxxxxxxxxxx",',
-      '  "event": "community.post.created",',
-      '  "createdAt": 1797650000,',
-      '  "data": {',
-      '    "post": { "id": "post_abc123", "title": "帖子标题", "category": "general", "tags": [], "authorName": "someuser", "excerpt": "...", "url": "https://vaimod.pages.dev/PM/community/" }',
-      '  }',
-      '}',
-      '~~~',
-      '',
-      '`community.comment.created` 的 `data` 为 `{ post: { id, url }, comment: { id, authorName, body } }`。',
-      '',
-      '### 校验签名（Node.js）',
-      '',
-      '~~~js',
-      "const crypto = require('node:crypto');",
-      '',
-      'function verify(rawBody, signatureHeader, secret) {',
-      "  const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(rawBody).digest('hex');",
-      "  return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signatureHeader || ''));",
-      '}',
-      '~~~',
-      '',
-      '### 投递规则',
-      '',
-      '- 每条事件单次投递，超时 5 秒，失败不自动重试；可在「Webhook」页签点击「发送测试」检查连通性，列表会显示最近一次投递的 HTTP 状态码。',
-      '- 回调地址必须是 `https://`。',
-    ].join('\n'),
-  },
 ];
 
-const OS = { tab: 'docs' };
-
 async function initOpen(host) {
+  clear(host);
   const view = el('div');
   host.appendChild(view);
-  const draw = async () => {
-    clear(view);
-    view.appendChild(loadingBox());
-    let ov = { keys: 0, webhooks: 0 };
-    let keys = [];
-    let hooks = [];
-    try {
-      const [o, k, w] = await Promise.all([
-        api('/uc/open/overview'),
-        api('/uc/open/keys'),
-        api('/uc/open/webhooks'),
-      ]);
-      ov = o;
-      keys = k.items || [];
-      hooks = w.items || [];
-    } catch (e) {
-      clear(view);
-      view.appendChild(errBox('加载失败：' + ((e && e.message) || e)));
-      return;
-    }
-    clear(view);
-    view.appendChild(el('div', { class: 'uc-stats uc-stats-3' },
-      stat('有效 API Key', fmtNum(ov.keys)),
-      stat('Webhook', fmtNum(ov.webhooks)),
-      stat('接口数量', '9 个'),
-    ));
-    const tabs = el('div', { class: 'uc-tabs', role: 'tablist' });
-    for (const [id, label] of [['docs', '开发文档'], ['keys', 'API Key'], ['webhooks', 'Webhook']]) {
-      tabs.appendChild(el('button', { type: 'button', role: 'tab', class: 'uc-tab' + (OS.tab === id ? ' on' : ''), 'aria-selected': String(OS.tab === id), onclick: () => { OS.tab = id; draw(); } }, label));
-    }
-    view.appendChild(tabs);
-    const panel = el('div', { class: 'uc-view' });
-    view.appendChild(panel);
-    if (OS.tab === 'docs') renderOpenDocs(panel);
-    else if (OS.tab === 'keys') renderOpenKeys(panel, keys, draw);
-    else renderOpenWebhooks(panel, hooks, draw);
-  };
-  await draw();
+  view.appendChild(pageHead('API 文档', 'VaIMod 开放接口 v1 的使用说明。只读接口，无需密钥，直接 GET；不提供写入和 Webhook 回调。'));
+  const panel = el('div', { class: 'uc-view' });
+  view.appendChild(panel);
+  renderOpenDocs(panel);
 }
 
 function renderOpenDocs(panel) {
@@ -1485,150 +1394,10 @@ function renderOpenDocs(panel) {
   hydrateMath(body);
 }
 
-function secretRow(label, value, masked = false) {
-  const shown = el('code', { class: 'uc-secret', text: masked ? '••••••••••••' : value });
-  const toggle = btn(masked ? '显示' : '隐藏', 'pm-btn pm-btn-ghost pm-btn-sm', () => {
-    masked = !masked;
-    shown.textContent = masked ? '••••••••••••' : value;
-    toggle.textContent = masked ? '显示' : '隐藏';
-  });
-  return el('div', { class: 'uc-secret-row' }, el('span', { class: 'uc-secret-label', text: label }), shown, toggle, copyBtn(value));
-}
-
-function scopeSummary(scopes) {
-  if (!scopes || !scopes.length) return el('span', { class: 'pm-hint', text: '未限定范围：可访问全部只读接口' });
-  return el('div', { class: 'uc-tags' }, ...scopes.map((s) => el('span', { class: 'uc-tag', text: SCOPE_LABEL[s] ? `${s} · ${SCOPE_LABEL[s]}` : s })));
-}
-
-function renderOpenKeys(panel, items, refresh) {
-  panel.appendChild(el('details', { class: 'uc-create', open: true },
-    el('summary', { text: '＋ 创建 API Key' }),
-    (() => {
-      const name = el('input', { class: 'uc-input', maxlength: 80, placeholder: '名称（2-80 字），如：个人博客' });
-      const scopes = el('input', { class: 'uc-input', maxlength: 300, placeholder: 'community.read, docs.read（留空表示全部）' });
-      const msg = el('p', { class: 'pm-error', role: 'alert' });
-      const submit = el('button', { type: 'submit', class: 'pm-btn pm-btn-primary pm-btn-sm' }, '创建 API Key');
-      const form = el('form', { class: 'uc-form' },
-        el('div', { class: 'uc-form-row' }, field('名称', name), field('权限范围', scopes, '可选值：community.read、docs.read，逗号分隔；留空 = 全部只读范围')),
-        msg,
-        el('div', { class: 'uc-actions' }, submit),
-      );
-      form.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        msg.textContent = '';
-        if (name.value.trim().length < 2) { msg.textContent = '名称至少 2 个字符'; return; }
-        submit.disabled = true;
-        try {
-          await api('/uc/open/keys', { method: 'POST', body: { name: name.value.trim(), scopes: scopes.value.split(/[,，]/).map((s) => s.trim()).filter(Boolean) } });
-          toast('API Key 已创建');
-          refresh();
-        } catch (err) { msg.textContent = (err && err.message) || '创建失败'; submit.disabled = false; }
-      });
-      return form;
-    })(),
-  ));
-  if (!items.length) { panel.appendChild(emptyBox('还没有 API Key。先创建一个，再按「开发文档」调用接口。')); return; }
-  const list = el('div', { class: 'uc-list' });
-  for (const k of items) {
-    const active = k.status === 'active';
-    const cardEl = el('div', { class: 'uc-card' });
-    cardEl.append(
-      el('div', { class: 'uc-card-head' }, el('h3', { class: 'uc-card-title', text: k.name }), active ? badge('有效', 'ok') : statusBadge(k.status)),
-      el('div', { class: 'uc-meta' }, el('span', { text: '前缀 ' + k.prefix }), el('span', { text: '创建于 ' + fmtTime(k.createdAt) }), el('span', { text: k.lastUsedAt ? '最近使用 ' + fmtTime(k.lastUsedAt) : '从未使用' })),
-      secretRow('API Key', k.secret, true),
-      scopeSummary(k.scopes),
-      el('div', { class: 'uc-actions' },
-        active ? btn('轮换', 'pm-btn pm-btn-ghost pm-btn-sm', async () => {
-          if (!window.confirm('轮换后旧 Key 立即失效，确定继续？')) return;
-          try { await api(`/uc/open/keys/${encodeURIComponent(k.id)}/rotate`, { method: 'POST', body: {} }); toast('已轮换'); refresh(); }
-          catch (e) { toast((e && e.message) || '操作失败', 'err'); }
-        }) : null,
-        active ? btn('吊销', 'pm-btn pm-btn-ghost pm-btn-sm', async () => {
-          if (!window.confirm('吊销后无法恢复，确定继续？')) return;
-          try { await api(`/uc/open/keys/${encodeURIComponent(k.id)}/revoke`, { method: 'POST', body: {} }); toast('已吊销'); refresh(); }
-          catch (e) { toast((e && e.message) || '操作失败', 'err'); }
-        }) : null,
-        btn('删除', 'pm-btn pm-btn-danger pm-btn-sm', async () => {
-          if (!window.confirm(`确定删除 API Key「${k.name}」？`)) return;
-          try { await api(`/uc/open/keys/${encodeURIComponent(k.id)}`, { method: 'DELETE' }); toast('已删除'); refresh(); }
-          catch (e) { toast((e && e.message) || '删除失败', 'err'); }
-        }),
-      ),
-    );
-    list.appendChild(cardEl);
-  }
-  panel.appendChild(list);
-}
-
-function renderOpenWebhooks(panel, items, refresh) {
-  panel.appendChild(el('details', { class: 'uc-create', open: true },
-    el('summary', { text: '＋ 新建 Webhook' }),
-    (() => {
-      const name = el('input', { class: 'uc-input', maxlength: 80, placeholder: '名称（2-80 字）' });
-      const url = el('input', { class: 'uc-input', type: 'url', maxlength: 300, placeholder: 'https://example.com/webhook' });
-      const events = el('input', { class: 'uc-input', maxlength: 300, placeholder: 'community.post.created, community.comment.created' });
-      const msg = el('p', { class: 'pm-error', role: 'alert' });
-      const submit = el('button', { type: 'submit', class: 'pm-btn pm-btn-primary pm-btn-sm' }, '创建 Webhook');
-      const form = el('form', { class: 'uc-form' },
-        el('div', { class: 'uc-form-row' }, field('名称', name), field('回调地址', url, '必须是 https:// 地址')),
-        field('订阅事件', events, '可用事件：community.post.created、community.comment.created、webhook.test；留空接收全部事件'),
-        msg,
-        el('div', { class: 'uc-actions' }, submit),
-      );
-      form.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        msg.textContent = '';
-        if (name.value.trim().length < 2) { msg.textContent = '名称至少 2 个字符'; return; }
-        if (!/^https:\/\//i.test(url.value.trim())) { msg.textContent = '回调地址必须以 https:// 开头'; return; }
-        submit.disabled = true;
-        try {
-          await api('/uc/open/webhooks', { method: 'POST', body: { name: name.value.trim(), url: url.value.trim(), events: events.value.split(/[,，]/).map((s) => s.trim()).filter(Boolean) } });
-          toast('Webhook 已创建');
-          refresh();
-        } catch (err) { msg.textContent = (err && err.message) || '创建失败'; submit.disabled = false; }
-      });
-      return form;
-    })(),
-  ));
-  if (!items.length) { panel.appendChild(emptyBox('还没有配置 Webhook。')); return; }
-  const list = el('div', { class: 'uc-list' });
-  for (const h of items) {
-    const cardEl = el('div', { class: 'uc-card' });
-    cardEl.append(
-      el('div', { class: 'uc-card-head' }, el('h3', { class: 'uc-card-title', text: h.name }), h.status === 'active' ? badge('启用', 'ok') : statusBadge(h.status)),
-      el('div', { class: 'uc-meta' }, el('span', { class: 'uc-break', text: h.url })),
-      secretRow('签名 Secret', h.secret, true),
-      (h.events && h.events.length) ? el('div', { class: 'uc-tags' }, ...h.events.map((ev) => el('span', { class: 'uc-tag', text: ev }))) : el('p', { class: 'pm-hint', text: '未填写订阅事件：接收该账号的全部事件' }),
-      el('div', { class: 'uc-meta' }, el('span', { text: '创建于 ' + fmtTime(h.createdAt) }), h.lastAt ? el('span', { text: `最近投递 HTTP ${h.lastStatus || 0} · ${fmtTime(h.lastAt)}` }) : el('span', { text: '尚未投递' })),
-      el('div', { class: 'uc-actions' },
-        btn('发送测试', 'pm-btn pm-btn-sm', async () => {
-          try {
-            const r = await api(`/uc/open/webhooks/${encodeURIComponent(h.id)}/test`, { method: 'POST', body: {} });
-            toast(r.delivered ? `测试成功：HTTP ${r.status}，${r.ms}ms` : `投递失败：${r.error || 'HTTP ' + r.status}`, r.delivered ? 'ok' : 'err');
-            refresh();
-          } catch (e) { toast((e && e.message) || '测试失败', 'err'); }
-        }),
-        btn('删除', 'pm-btn pm-btn-danger pm-btn-sm', async () => {
-          if (!window.confirm(`确定删除 Webhook「${h.name}」？`)) return;
-          try { await api(`/uc/open/webhooks/${encodeURIComponent(h.id)}`, { method: 'DELETE' }); toast('已删除'); refresh(); }
-          catch (e) { toast((e && e.message) || '删除失败', 'err'); }
-        }),
-      ),
-    );
-    list.appendChild(cardEl);
-  }
-  panel.appendChild(list);
-}
-
-// =====================================================================
-// 启动
-// =====================================================================
-
 const NEED_LOGIN_TEXT = {
   points: '积分、任务和商城需要登录后查看。',
   notifications: '通知需要登录后查看。',
   support: '工单需要登录后提交和查看。',
-  open: 'API Key 与 Webhook 需要登录后管理。',
 };
 
 async function boot() {

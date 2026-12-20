@@ -574,7 +574,15 @@ html[data-theme="light"] .pm-ann-success{background:rgba(26,127,55,.08);border-c
 
 /* ===== v57：集市顶栏单行化（导航永不换行，窄屏收进汉堡菜单） ===== */
 .pm-top-in{flex-wrap:nowrap;gap:14px;min-height:58px}
-.pm-nav{flex-wrap:nowrap;flex:1 1 auto;min-width:0;overflow:visible;gap:2px}
+.pm-nav{flex-wrap:nowrap;flex:1 1 auto;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;gap:2px}
+.pm-nav::-webkit-scrollbar{display:none}
+.pm-more{position:relative;flex:0 0 auto}
+.pm-more>summary{list-style:none;cursor:pointer;font-size:13px;color:var(--dim);padding:6px 11px;border-radius:8px;user-select:none;white-space:nowrap}
+.pm-more>summary::-webkit-details-marker{display:none}
+.pm-more>summary:hover{color:var(--ink);background:var(--blue-wash)}
+.pm-more-menu{position:absolute;top:calc(100% + 6px);right:0;min-width:140px;display:flex;flex-direction:column;gap:2px;padding:6px;border:1px solid var(--hair-strong);border-radius:10px;background:var(--bg-raise);box-shadow:0 12px 32px rgba(0,0,0,.28);z-index:60}
+.pm-more-menu a{padding:8px 12px;border-radius:8px;font-size:13px;color:var(--dim);white-space:nowrap}
+.pm-more-menu a:hover{color:var(--ink);background:var(--blue-wash)}
 .pm-nav a{flex:0 0 auto;padding:6px 10px;font-size:13px}
 .pm-top-tools{flex-wrap:nowrap;min-width:0;gap:8px}
 .pm-autharea{flex-wrap:nowrap}

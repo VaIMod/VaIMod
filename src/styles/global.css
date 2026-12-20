@@ -3007,6 +3007,18 @@
   text-decoration: none;
   white-space: nowrap;
 }
+.svp-market-eco {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  margin: 4px 2px 8px;
+}
+.svp-market-eco-label {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: #8a939f;
+}
 .svp-market-link:hover {
   text-decoration: underline;
 }

@@ -316,6 +316,16 @@
 
   <p class="svp-market-note">插件发布前经过源码扫描与人工审核；安装时会校验 SHA-256 完整性。</p>
 
+  <div class="svp-market-eco">
+    <span class="svp-market-eco-label">生态</span>
+    <a class="svp-market-link" href={`${PM_ORIGIN}/PM/community/`} target="_blank" rel="noopener noreferrer">社区</a>
+    <a class="svp-market-link" href={`${PM_ORIGIN}/PM/help/`} target="_blank" rel="noopener noreferrer">帮助文档</a>
+    <a class="svp-market-link" href={`${PM_ORIGIN}/PM/points/`} target="_blank" rel="noopener noreferrer">积分中心</a>
+    <a class="svp-market-link" href={`${PM_ORIGIN}/PM/notifications/`} target="_blank" rel="noopener noreferrer">通知</a>
+    <a class="svp-market-link" href={`${PM_ORIGIN}/PM/support/`} target="_blank" rel="noopener noreferrer">工单</a>
+    <a class="svp-market-link" href={`${PM_ORIGIN}/PM/open/`} target="_blank" rel="noopener noreferrer">API 文档</a>
+  </div>
+
   <div class="svp-market-urlrow">
     <input
       class="svp-input"

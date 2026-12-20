@@ -208,17 +208,6 @@ async function communityPostCreate(ctx) {
   let points = null;
   if (body.draft !== true) {
     points = await awardRule(env, auth.user, 'community.post', '发布帖子');
-    await dispatchUserWebhooks(ctx, auth.user.id, 'community.post.created', {
-      post: {
-        id,
-        title,
-        category,
-        tags,
-        authorName: auth.user.username,
-        excerpt: content.slice(0, 180),
-        url: `${ctx.url.origin}/PM/community/?post=${encodeURIComponent(id)}`,
-      },
-    });
   }
   return ok({ id, points });
 }
@@ -342,10 +331,6 @@ async function communityPostComment(ctx, id) {
   );
   await dsQuery(env, 'community', 'UPDATE community_posts SET comments = comments + 1, updated_at = ? WHERE id = ?', [now, pid], 'run');
   const points = await awardRule(env, auth.user, 'community.comment', '发表评论');
-  await dispatchUserWebhooks(ctx, auth.user.id, 'community.comment.created', {
-    post: { id: pid, url: `${ctx.url.origin}/PM/community/?post=${encodeURIComponent(pid)}` },
-    comment: { id: cid, authorName: auth.user.username, body: text.slice(0, 500) },
-  });
   return ok({ id: cid, points });
 }
 
@@ -859,15 +844,15 @@ async function notificationsList(ctx) {
   const rows = await dsQuery(
     env,
     'modules',
-    'SELECT i.id, i.message_id, i.user_id, i.title, i.body, i.read_at, i.created_at, r.read_at AS user_read_at FROM notify_inbox i LEFT JOIN notify_user_reads r ON r.inbox_id = i.id AND r.user_id = ? WHERE i.user_id IN (?, ?) ORDER BY i.created_at DESC LIMIT ? OFFSET ?',
-    [auth.user.id, auth.user.id, '*', limit, (page - 1) * limit],
+    'SELECT i.id, i.message_id, i.user_id, i.title, i.body, i.read_at, i.created_at, r.read_at AS user_read_at FROM notify_inbox i LEFT JOIN notify_user_reads r ON r.inbox_id = i.id AND r.user_id = ? LEFT JOIN notify_user_deletes d ON d.inbox_id = i.id AND d.user_id = ? WHERE d.inbox_id IS NULL AND i.user_id IN (?, ?) ORDER BY i.created_at DESC LIMIT ? OFFSET ?',
+    [auth.user.id, auth.user.id, auth.user.id, '*', limit, (page - 1) * limit],
   );
-  const totalRow = await dsQuery(env, 'modules', "SELECT COUNT(*) AS n FROM notify_inbox WHERE user_id IN (?, '*')", [auth.user.id], 'first');
+  const totalRow = await dsQuery(env, 'modules', "SELECT COUNT(*) AS n FROM notify_inbox i LEFT JOIN notify_user_deletes d ON d.inbox_id = i.id AND d.user_id = ? WHERE d.inbox_id IS NULL AND i.user_id IN (?, '*')", [auth.user.id, auth.user.id], 'first');
   const unreadRow = await dsQuery(
     env,
     'modules',
-    "SELECT COUNT(*) AS n FROM notify_inbox i LEFT JOIN notify_user_reads r ON r.inbox_id = i.id AND r.user_id = ? WHERE i.user_id IN (?, '*') AND i.read_at IS NULL AND r.read_at IS NULL",
-    [auth.user.id, auth.user.id],
+    "SELECT COUNT(*) AS n FROM notify_inbox i LEFT JOIN notify_user_reads r ON r.inbox_id = i.id AND r.user_id = ? LEFT JOIN notify_user_deletes d ON d.inbox_id = i.id AND d.user_id = ? WHERE d.inbox_id IS NULL AND i.user_id IN (?, '*') AND i.read_at IS NULL AND r.read_at IS NULL",
+    [auth.user.id, auth.user.id, auth.user.id],
     'first',
   );
   return ok({
@@ -913,6 +898,44 @@ async function notificationsReadAll(ctx) {
     if (meta && Number(meta.changes || 0) > 0) marked++;
   }
   return ok({ marked });
+}
+
+async function notificationDelete(ctx, id) {
+  const { env } = ctx;
+  const auth = await ucUser(ctx, { write: true, bucket: 'uc-notify-del', limit: 600 });
+  const nid = cleanString(String(id || ''), 80);
+  const row = await dsQuery(env, 'modules', "SELECT id, user_id FROM notify_inbox WHERE id = ? AND user_id IN (?, '*')", [nid, auth.user.id], 'first');
+  if (!row) throw new ApiError(404, '通知不存在', 'NOT_FOUND');
+  if (row.user_id === auth.user.id) {
+    await dsQuery(env, 'modules', 'DELETE FROM notify_inbox WHERE id = ? AND user_id = ?', [nid, auth.user.id], 'run');
+  } else {
+    await dsQuery(env, 'modules', 'INSERT OR IGNORE INTO notify_user_deletes (user_id, inbox_id, deleted_at) VALUES (?, ?, ?)', [auth.user.id, nid, nowSec()], 'run');
+  }
+  await dsQuery(env, 'modules', 'DELETE FROM notify_user_reads WHERE user_id = ? AND inbox_id = ?', [auth.user.id, nid], 'run');
+  return ok({ id: nid, deleted: true });
+}
+
+async function notificationsClearRead(ctx) {
+  const { env } = ctx;
+  const auth = await ucUser(ctx, { write: true, bucket: 'uc-notify-del', limit: 600 });
+  const rows = await dsQuery(
+    env,
+    'modules',
+    "SELECT i.id, i.user_id FROM notify_inbox i LEFT JOIN notify_user_reads r ON r.inbox_id = i.id AND r.user_id = ? LEFT JOIN notify_user_deletes d ON d.inbox_id = i.id AND d.user_id = ? WHERE d.inbox_id IS NULL AND i.user_id IN (?, '*') AND (i.read_at IS NOT NULL OR r.read_at IS NOT NULL) LIMIT 500",
+    [auth.user.id, auth.user.id, auth.user.id],
+  );
+  const now = nowSec();
+  let cleared = 0;
+  for (const r of rows) {
+    if (r.user_id === auth.user.id) {
+      await dsQuery(env, 'modules', 'DELETE FROM notify_inbox WHERE id = ? AND user_id = ?', [r.id, auth.user.id], 'run');
+    } else {
+      await dsQuery(env, 'modules', 'INSERT OR IGNORE INTO notify_user_deletes (user_id, inbox_id, deleted_at) VALUES (?, ?, ?)', [auth.user.id, r.id, now], 'run');
+    }
+    await dsQuery(env, 'modules', 'DELETE FROM notify_user_reads WHERE user_id = ? AND inbox_id = ?', [auth.user.id, r.id], 'run');
+    cleared++;
+  }
+  return ok({ cleared });
 }
 
 // =====================================================================
@@ -1039,239 +1062,6 @@ async function supportTicketClose(ctx, id) {
 }
 
 // =====================================================================
-// 开放平台（API Key / Webhook）
-// =====================================================================
-
-function webhookOut(r) {
-  return {
-    id: r.id,
-    appId: r.app_id || '',
-    name: r.name,
-    url: r.url,
-    events: safeJson(r.events, []),
-    secret: r.secret || '',
-    status: r.status || 'active',
-    lastStatus: Number(r.last_status || 0),
-    lastAt: r.last_at || null,
-    createdAt: r.created_at,
-  };
-}
-
-function keyOut(r) {
-  return { id: r.id, name: r.name, prefix: r.prefix || '', secret: r.secret || '', scopes: safeJson(r.scopes, []), status: r.status || 'active', lastUsedAt: r.last_used_at || null, createdAt: r.created_at };
-}
-
-async function openOverview(ctx) {
-  const { env } = ctx;
-  const auth = await ucUser(ctx);
-  const [webhooks, keys] = await Promise.all([
-    dsCount(env, 'modules', 'integration_webhooks', 'user_id = ?', [auth.user.id]),
-    dsCount(env, 'modules', 'integration_api_keys', "user_id = ? AND status = 'active'", [auth.user.id]),
-  ]);
-  return ok({ webhooks, keys, endpoints: 9 });
-}
-
-async function openWebhooksList(ctx) {
-  const { env } = ctx;
-  const auth = await ucUser(ctx);
-  const rows = await dsQuery(env, 'modules', 'SELECT * FROM integration_webhooks WHERE user_id = ? ORDER BY created_at DESC LIMIT 100', [auth.user.id]);
-  return ok({ items: rows.map(webhookOut) });
-}
-
-async function openWebhookCreate(ctx) {
-  const { env, request } = ctx;
-  const auth = await ucUser(ctx, { write: true, bucket: 'uc-open-webhook', limit: 30 });
-  const body = await readJson(request, 8000);
-  const name = cleanString(String(body.name || ''), 80);
-  if (name.length < 2) throw new ApiError(400, 'Webhook 名称至少 2 个字符', 'VALIDATION');
-  const url = validateHttpsUrl(String(body.url || ''), { optional: false });
-  const events = cleanList(body.events, 20, 40);
-  const count = await dsCount(env, 'modules', 'integration_webhooks', 'user_id = ?', [auth.user.id]);
-  if (count >= 30) throw new ApiError(400, '每个账号最多创建 30 个 Webhook', 'LIMIT_REACHED');
-  const id = randomId('wh_');
-  const secret = 'whsec_' + randomToken(16);
-  await dsQuery(
-    env,
-    'modules',
-    "INSERT INTO integration_webhooks (id, app_id, name, url, events, secret, status, last_status, last_at, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, 'active', 0, NULL, ?, ?)",
-    [id, '', name, url, JSON.stringify(events), secret, auth.user.id, nowSec()],
-    'run',
-  );
-  return ok({ id, secret });
-}
-
-async function openWebhookOwned(ctx, id) {
-  const { env } = ctx;
-  const auth = await ucUser(ctx, { write: true });
-  const wid = cleanString(String(id || ''), 80);
-  const row = await dsQuery(env, 'modules', 'SELECT * FROM integration_webhooks WHERE id = ? AND user_id = ?', [wid, auth.user.id], 'first');
-  if (!row) throw new ApiError(404, 'Webhook 不存在', 'NOT_FOUND');
-  return { auth, row };
-}
-
-async function signWebhook(secret, body) {
-  try {
-    const enc = new TextEncoder();
-    const key = await crypto.subtle.importKey('raw', enc.encode(String(secret || '')), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-    const sig = await crypto.subtle.sign('HMAC', key, enc.encode(body));
-    return 'sha256=' + Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, '0')).join('');
-  } catch {
-    return '';
-  }
-}
-
-/** 向单个 Webhook 投递事件（5 秒超时，带 HMAC-SHA256 签名头） */
-async function deliverWebhook(row, event, data) {
-  const payload = { id: 'evt_' + randomToken(10), event, createdAt: nowSec(), data };
-  const raw = JSON.stringify(payload);
-  const signature = row.secret ? await signWebhook(row.secret, raw) : '';
-  let status = 0;
-  let error = '';
-  try {
-    const res = await fetch(row.url, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-vaimod-event': event,
-        'x-vaimod-signature': signature,
-        'user-agent': 'VaIMod-Webhook/1.0',
-      },
-      body: raw,
-      signal: AbortSignal.timeout(5000),
-    });
-    status = res.status;
-    if (!res.ok) error = `HTTP ${res.status}`;
-  } catch (e) {
-    error = String((e && e.message) || e).slice(0, 160);
-  }
-  return { status, error, delivered: status >= 200 && status < 300 };
-}
-
-/** 将事件分发给用户已启用的 Webhook（事件列表为空 = 接收全部事件）；失败不影响主流程 */
-async function dispatchUserWebhooks(ctx, userId, event, data) {
-  try {
-    const rows = await dsQuery(ctx.env, 'modules', "SELECT * FROM integration_webhooks WHERE user_id = ? AND status = 'active' ORDER BY created_at ASC LIMIT 30", [userId]);
-    const targets = rows.filter((r) => {
-      const events = safeJson(r.events, []);
-      return !events.length || events.includes(event);
-    });
-    if (!targets.length) return;
-    const job = (async () => {
-      for (const row of targets) {
-        const r = await deliverWebhook(row, event, data);
-        try {
-          await dsQuery(ctx.env, 'modules', 'UPDATE integration_webhooks SET last_status = ?, last_at = ? WHERE id = ?', [r.status, nowSec(), row.id], 'run');
-        } catch {
-          /* ignore */
-        }
-      }
-    })();
-    if (ctx.waitUntil) ctx.waitUntil(job);
-    else await job;
-  } catch {
-    /* Webhook 查询或投递失败不影响主流程 */
-  }
-}
-
-async function openWebhookTest(ctx, id) {
-  const { env } = ctx;
-  const { row } = await openWebhookOwned(ctx, id);
-  const payload = { event: 'webhook.test', at: nowSec(), webhook: { id: row.id, name: row.name }, sample: { ok: true, message: 'VaIMod Webhook 测试事件' } };
-  const raw = JSON.stringify(payload);
-  const signature = row.secret ? await signWebhook(row.secret, raw) : '';
-  let delivered = false;
-  let status = 0;
-  let error = '';
-  let ms = 0;
-  const started = Date.now();
-  try {
-    const res = await fetch(row.url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-vaimod-event': 'webhook.test', 'x-vaimod-signature': signature, 'user-agent': 'VaIMod-Webhook/1.0' },
-      body: raw,
-      signal: AbortSignal.timeout(5000),
-    });
-    status = res.status;
-    delivered = res.ok;
-    if (!res.ok) error = `HTTP ${res.status}`;
-  } catch (e) {
-    error = String((e && e.message) || e).slice(0, 160);
-  }
-  ms = Date.now() - started;
-  await dsQuery(env, 'modules', 'UPDATE integration_webhooks SET last_status = ?, last_at = ? WHERE id = ?', [status, nowSec(), row.id], 'run');
-  return ok({ id: row.id, delivered, status, ms, error });
-}
-
-async function openWebhookDelete(ctx, id) {
-  const { env } = ctx;
-  const { row } = await openWebhookOwned(ctx, id);
-  await dsQuery(env, 'modules', 'DELETE FROM integration_webhooks WHERE id = ? AND user_id = ?', [row.id, row.user_id], 'run');
-  return ok({ id: row.id, deleted: true });
-}
-
-async function openKeysList(ctx) {
-  const { env } = ctx;
-  const auth = await ucUser(ctx);
-  const rows = await dsQuery(env, 'modules', 'SELECT * FROM integration_api_keys WHERE user_id = ? ORDER BY created_at DESC LIMIT 100', [auth.user.id]);
-  return ok({ items: rows.map(keyOut) });
-}
-
-async function openKeyCreate(ctx) {
-  const { env, request } = ctx;
-  const auth = await ucUser(ctx, { write: true, bucket: 'uc-open-key', limit: 30 });
-  const body = await readJson(request, 6000);
-  const name = cleanString(String(body.name || ''), 80);
-  if (name.length < 2) throw new ApiError(400, 'Key 名称至少 2 个字符', 'VALIDATION');
-  const scopes = cleanList(body.scopes, 20, 40);
-  const count = await dsCount(env, 'modules', 'integration_api_keys', "user_id = ? AND status = 'active'", [auth.user.id]);
-  if (count >= 20) throw new ApiError(400, '每个账号最多保留 20 个有效 API Key', 'LIMIT_REACHED');
-  const id = randomId('key_');
-  const prefix = 'vmk_' + randomToken(4);
-  const secret = 'vmk_' + randomToken(20);
-  await dsQuery(
-    env,
-    'modules',
-    "INSERT INTO integration_api_keys (id, name, prefix, secret, scopes, status, last_used_at, user_id, created_at) VALUES (?, ?, ?, ?, ?, 'active', NULL, ?, ?)",
-    [id, name, prefix, secret, JSON.stringify(scopes), auth.user.id, nowSec()],
-    'run',
-  );
-  return ok({ id, prefix, secret });
-}
-
-async function openKeyOwned(ctx, id) {
-  const { env } = ctx;
-  const auth = await ucUser(ctx, { write: true });
-  const kid = cleanString(String(id || ''), 80);
-  const row = await dsQuery(env, 'modules', 'SELECT * FROM integration_api_keys WHERE id = ? AND user_id = ?', [kid, auth.user.id], 'first');
-  if (!row) throw new ApiError(404, 'API Key 不存在', 'NOT_FOUND');
-  return { auth, row };
-}
-
-async function openKeyRotate(ctx, id) {
-  const { env } = ctx;
-  const { row } = await openKeyOwned(ctx, id);
-  if (row.status !== 'active') throw new ApiError(400, '已吊销的 Key 不能轮换', 'KEY_REVOKED');
-  const secret = 'vmk_' + randomToken(20);
-  const prefix = 'vmk_' + randomToken(4);
-  await dsQuery(env, 'modules', "UPDATE integration_api_keys SET secret = ?, prefix = ?, status = 'active' WHERE id = ?", [secret, prefix, row.id], 'run');
-  return ok({ id: row.id, prefix, secret });
-}
-
-async function openKeyRevoke(ctx, id) {
-  const { env } = ctx;
-  const { row } = await openKeyOwned(ctx, id);
-  await dsQuery(env, 'modules', "UPDATE integration_api_keys SET status = 'revoked' WHERE id = ?", [row.id], 'run');
-  return ok({ id: row.id, status: 'revoked' });
-}
-
-async function openKeyDelete(ctx, id) {
-  const { env } = ctx;
-  const { row } = await openKeyOwned(ctx, id);
-  await dsQuery(env, 'modules', 'DELETE FROM integration_api_keys WHERE id = ? AND user_id = ?', [row.id, row.user_id], 'run');
-  return ok({ id: row.id, deleted: true });
-}
-
-// =====================================================================
 // 用户中心概览（页面头部汇总）
 // =====================================================================
 
@@ -1281,7 +1071,7 @@ async function ucOverview(ctx) {
   const uid = auth.user.id;
   const [pt, unread, tickets, posts, creator] = await Promise.all([
     dsQuery(env, 'modules', 'SELECT points, exp FROM game_user_points WHERE user_id = ?', [uid], 'first'),
-    dsQuery(env, 'modules', "SELECT COUNT(*) AS n FROM notify_inbox i LEFT JOIN notify_user_reads r ON r.inbox_id = i.id AND r.user_id = ? WHERE i.user_id IN (?, '*') AND i.read_at IS NULL AND r.read_at IS NULL", [uid, uid], 'first'),
+    dsQuery(env, 'modules', "SELECT COUNT(*) AS n FROM notify_inbox i LEFT JOIN notify_user_reads r ON r.inbox_id = i.id AND r.user_id = ? LEFT JOIN notify_user_deletes d ON d.inbox_id = i.id AND d.user_id = ? WHERE d.inbox_id IS NULL AND i.user_id IN (?, '*') AND i.read_at IS NULL AND r.read_at IS NULL", [uid, uid, uid], 'first'),
     dsCount(env, 'modules', 'support_tickets', "user_id = ? AND status IN ('open','pending')", [uid]),
     dsCount(env, 'community', 'community_posts', "author_id = ? AND status != 'deleted'", [uid]),
     dsQuery(env, 'ext', "SELECT status FROM community_creator_apps WHERE user_id = ? ORDER BY created_at DESC LIMIT 1", [uid], 'first'),
@@ -1353,6 +1143,8 @@ export async function handleUserModules(ctx, rest, method) {
   if (head === 'notifications') {
     if (method === 'GET' && !a) return notificationsList(ctx);
     if (method === 'POST' && a === 'read-all' && !b) return notificationsReadAll(ctx);
+    if (method === 'POST' && a === 'clear-read' && !b) return notificationsClearRead(ctx);
+    if (method === 'DELETE' && a && !b) return notificationDelete(ctx, a);
     if (method === 'POST' && a && b === 'read') return notificationRead(ctx, a);
     // 兼容 POST /uc/notifications/:id 直接标记已读
     if (method === 'POST' && a && !b) return notificationRead(ctx, a);
@@ -1365,20 +1157,6 @@ export async function handleUserModules(ctx, rest, method) {
     if (method === 'GET' && a === 'tickets' && b && !c) return supportTicketDetail(ctx, b);
     if (method === 'POST' && a === 'tickets' && b && c === 'replies') return supportTicketReply(ctx, b);
     if (method === 'POST' && a === 'tickets' && b && c === 'close') return supportTicketClose(ctx, b);
-    throw new ApiError(404, '接口不存在', 'NOT_FOUND');
-  }
-
-  if (head === 'open') {
-    if (method === 'GET' && a === 'overview' && !b) return openOverview(ctx);
-    if (method === 'GET' && a === 'webhooks' && !b) return openWebhooksList(ctx);
-    if (method === 'POST' && a === 'webhooks' && !b) return openWebhookCreate(ctx);
-    if (method === 'POST' && a === 'webhooks' && b && c === 'test') return openWebhookTest(ctx, b);
-    if (method === 'DELETE' && a === 'webhooks' && b && !c) return openWebhookDelete(ctx, b);
-    if (method === 'GET' && a === 'keys' && !b) return openKeysList(ctx);
-    if (method === 'POST' && a === 'keys' && !b) return openKeyCreate(ctx);
-    if (method === 'POST' && a === 'keys' && b && c === 'rotate') return openKeyRotate(ctx, b);
-    if (method === 'POST' && a === 'keys' && b && c === 'revoke') return openKeyRevoke(ctx, b);
-    if (method === 'DELETE' && a === 'keys' && b && !c) return openKeyDelete(ctx, b);
     throw new ApiError(404, '接口不存在', 'NOT_FOUND');
   }
 

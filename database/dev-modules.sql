@@ -275,3 +275,11 @@ CREATE INDEX IF NOT EXISTS idx_integration_apps_user ON integration_apps (user_i
 CREATE INDEX IF NOT EXISTS idx_integration_webhooks_user ON integration_webhooks (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_integration_api_keys_user ON integration_api_keys (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_developer_tokens_user ON developer_tokens (user_id, kind, created_at DESC);
+
+-- v70：用户删除站内通知的墓碑表（广播通知按用户隐藏）
+CREATE TABLE IF NOT EXISTS notify_user_deletes (
+  user_id    TEXT NOT NULL,
+  inbox_id   TEXT NOT NULL,
+  deleted_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, inbox_id)
+);

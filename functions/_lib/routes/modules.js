@@ -1019,7 +1019,7 @@ async function loadTicket(env, id) {
 
 async function supportOverview(ctx) {
   const { env, request } = ctx;
-  await requirePerm(env, request, ['support.ticket.view', 'support.ticket.create', 'support.feedback.view']);
+  await requirePerm(env, request, ['support.ticket.view', 'support.ticket.create']);
   const [open, pending, resolved, closed, high, canned] = await Promise.all([
     dsCount(env, 'modules', 'support_tickets', "status = 'open'"),
     dsCount(env, 'modules', 'support_tickets', "status = 'pending'"),
@@ -1447,7 +1447,7 @@ const FLAG_KEYS = Object.keys(DEFAULT_FLAGS);
 
 async function systemOverview(ctx) {
   const { env, request } = ctx;
-  await requirePerm(env, request, ['system.settings.view', 'system.status.page']);
+  await requirePerm(env, request, ['admin.dashboard.view', 'system.settings.view', 'system.status.page']);
   const [status, settings, flags] = await Promise.all([
     devStoreStatus(env),
     kvGet(env, 'modules', 'system:settings', null),
