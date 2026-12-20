@@ -550,8 +550,13 @@ const PAGE_PERMS = {
 };
 
 function applyNavPerms() {
+  const hasAccess = hasPerm('admin.access');
   document.querySelectorAll('.ac-navitem[data-nav]').forEach((b) => {
     const need = String(b.dataset.perm || '').split(',').map((s) => s.trim()).filter(Boolean);
+    if (b.dataset.module === '1') {
+      b.hidden = !hasAccess || (need.length > 0 && !hasAnyPerm(need));
+      return;
+    }
     b.hidden = need.length > 0 && !hasAnyPerm(need);
   });
 }

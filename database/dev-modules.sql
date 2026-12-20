@@ -166,7 +166,8 @@ CREATE TABLE IF NOT EXISTS integration_apps (
   scopes TEXT NOT NULL DEFAULT '[]',
   status TEXT NOT NULL DEFAULT 'active',
   created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  user_id TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS integration_webhooks (
@@ -179,7 +180,8 @@ CREATE TABLE IF NOT EXISTS integration_webhooks (
   status TEXT NOT NULL DEFAULT 'active',
   last_status INTEGER NOT NULL DEFAULT 0,
   last_at INTEGER,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  user_id TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS integration_api_keys (
@@ -190,7 +192,8 @@ CREATE TABLE IF NOT EXISTS integration_api_keys (
   scopes TEXT NOT NULL DEFAULT '[]',
   status TEXT NOT NULL DEFAULT 'active',
   last_used_at INTEGER,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  user_id TEXT NOT NULL DEFAULT ''
 );
 
 -- ---------- 开发者工具 ----------
@@ -203,7 +206,8 @@ CREATE TABLE IF NOT EXISTS developer_tokens (
   scopes TEXT NOT NULL DEFAULT '[]',
   status TEXT NOT NULL DEFAULT 'active',
   last_used_at INTEGER,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  user_id TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS developer_templates (
@@ -237,3 +241,37 @@ CREATE TABLE IF NOT EXISTS system_notes (
   created_by TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL
 );
+
+-- ---------- v68 用户端：任务领取 / 商城订单 / 通知个人已读 ----------
+CREATE TABLE IF NOT EXISTS game_task_claims (
+  user_id TEXT NOT NULL,
+  task_id TEXT NOT NULL,
+  claim_key TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, task_id, claim_key)
+);
+CREATE INDEX IF NOT EXISTS idx_task_claims_task ON game_task_claims (task_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS game_shop_orders (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  username TEXT NOT NULL DEFAULT '',
+  item_id TEXT NOT NULL,
+  item_name TEXT NOT NULL DEFAULT '',
+  cost_points INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'completed',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_shop_orders_user ON game_shop_orders (user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS notify_user_reads (
+  user_id TEXT NOT NULL,
+  inbox_id TEXT NOT NULL,
+  read_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, inbox_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_integration_apps_user ON integration_apps (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_integration_webhooks_user ON integration_webhooks (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_integration_api_keys_user ON integration_api_keys (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_developer_tokens_user ON developer_tokens (user_id, kind, created_at DESC);

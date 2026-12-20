@@ -2257,41 +2257,59 @@ const MODULES = {
   },
 };
 
+// 模块导航按钮的显隐必须每次按当前权限实时计算：
+// admin.js 的 /auth/me 是异步返回的，脚本加载时 perms 还是空的，不能在闭包里缓存结果。
+function syncModuleNav() {
+  const hasAccess = can('admin.access');
+  document.querySelectorAll('.ac-navitem[data-module="1"]').forEach((btn) => {
+    const need = String(btn.dataset.perm || '').split(',').map((s) => s.trim()).filter(Boolean);
+    btn.hidden = !hasAccess || (need.length > 0 && !canAny(need));
+  });
+}
+
 function registerModules() {
   const ac = window.__vaimodAc;
   if (!ac) return false;
   const sideFoot = document.querySelector('.ac-side-foot');
   const adminApp = $('adminApp');
   if (!sideFoot || !adminApp) return false;
-  const hasAccess = can('admin.access');
   for (const [name, mod] of Object.entries(MODULES)) {
-    let btn = document.querySelector(`.ac-navitem[data-nav="${name}"]`);
+    let btn = document.querySelector(`.ac-navitem[data-module="1"][data-nav="${name}"]`);
     if (!btn) {
-      btn = el('button', { type: 'button', class: 'ac-navitem', dataset: { nav: name } });
+      btn = el('button', { type: 'button', class: 'ac-navitem', dataset: { nav: name, module: '1' } });
       btn.setAttribute('data-perm', mod.perm.join(','));
       btn.innerHTML = mod.icon + `<span class="ac-navlabel">${mod.title}</span>`;
       btn.addEventListener('click', () => window.__vaimodAc.go(name));
       sideFoot.parentNode.insertBefore(btn, sideFoot);
     }
-    btn.hidden = !hasAccess || !canAny(mod.perm);
   }
   for (const name of Object.keys(MODULES)) {
     if (!$('page-' + name)) adminApp.appendChild(el('section', { id: 'page-' + name, class: 'ac-page', hidden: true }));
   }
   ac.onPage = (name) => {
     const mod = MODULES[name];
-    if (!mod || !hasAccess || !canAny(mod.perm)) return;
+    // 每次切页都实时校验 admin.access 与模块权限（无法在加载时缓存）
+    if (!mod || !can('admin.access') || !canAny(mod.perm)) return;
     const sec = $('page-' + name);
     if (!sec) return;
     sec.dataset.rendered = '1';
     try {
-      mod.render(sec);
+      const out = mod.render(sec);
+      if (out && typeof out.catch === 'function') {
+        out.catch((err) => renderModuleError(sec, err));
+      }
     } catch (err) {
-      clear(sec);
-      sec.appendChild(el('p', { class: 'pm-error', role: 'alert', text: '页面渲染失败：' + ((err && err.message) || err) }));
+      renderModuleError(sec, err);
     }
   };
+  syncModuleNav();
   return true;
+}
+
+function renderModuleError(sec, err) {
+  clear(sec);
+  sec.dataset.rendered = '0';
+  sec.appendChild(el('p', { class: 'pm-error', role: 'alert', text: '页面渲染失败：' + ((err && err.message) || err) }));
 }
 
 function startModules() {
@@ -2302,6 +2320,7 @@ function startModules() {
   const ac = window.__vaimodAc;
   if (!ac) return;
   const tryRenderCurrent = () => {
+    syncModuleNav();
     const cur = ac.currentPage && ac.currentPage();
     if (!cur || !MODULES[cur]) return;
     if (!can('admin.access') || !canAny(MODULES[cur].perm)) return;
@@ -2311,6 +2330,7 @@ function startModules() {
   };
   if (ac.ready) tryRenderCurrent();
   const timer = setInterval(() => {
+    syncModuleNav();
     if (!window.__vaimodAc || !window.__vaimodAc.ready) return;
     clearInterval(timer);
     tryRenderCurrent();

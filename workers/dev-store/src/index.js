@@ -21,7 +21,7 @@ const TABLES = {
     'docs_articles', 'game_tasks', 'game_shop_items', 'game_point_rules', 'game_user_points', 'game_point_logs',
     'notify_templates', 'notify_messages', 'notify_inbox', 'support_tickets', 'support_ticket_replies', 'support_canned',
     'integration_apps', 'integration_webhooks', 'integration_api_keys', 'developer_tokens', 'developer_templates',
-    'analytics_reports', 'system_notes',
+    'analytics_reports', 'system_notes', 'game_task_claims', 'game_shop_orders', 'notify_user_reads',
   ],
 };
 
