@@ -20,6 +20,62 @@ export function ensureRbac(env) {
   return db;
 }
 
+const MAX_INHERIT_DEPTH = 5;
+const MAX_INHERIT_PARENTS = 8;
+
+/** 清洗继承父组 ID 列表（去重、限制数量、只保留合法 ID 形态） */
+export function cleanInheritIds(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const v of raw) {
+    const id = String(v || '').trim().slice(0, 48);
+    if (!id || id === '*') continue;
+    if (!/^[A-Za-z0-9_-]{2,48}$/.test(id)) continue;
+    if (!out.includes(id)) out.push(id);
+    if (out.length >= MAX_INHERIT_PARENTS) break;
+  }
+  return out;
+}
+
+/** 若 groupId 继承 parentIds，是否会形成环或超过最大继承深度（5 级） */
+export function inheritWouldCycle(groups, groupId, parentIds) {
+  const gmap = new Map((groups || []).map((g) => [g.id, g]));
+  const reaches = (from, target, depth, seen) => {
+    if (from === target) return true;
+    if (depth > MAX_INHERIT_DEPTH) return true;
+    if (seen.has(from)) return false;
+    seen.add(from);
+    const g = gmap.get(from);
+    if (!g) return false;
+    for (const pid of g.inherits || []) if (reaches(pid, target, depth + 1, seen)) return true;
+    return false;
+  };
+  for (const pid of parentIds || []) {
+    if (pid === groupId) return true;
+    if (reaches(pid, groupId, 1, new Set())) return true;
+  }
+  return false;
+}
+
+/** 全量替换某身份组的继承关系（只保留存在的父组；禁止成环 / 过深） */
+export async function setGroupInherits(env, groupId, parentIds) {
+  const db = ensureRbac(env);
+  const clean = cleanInheritIds(parentIds).filter((p) => p !== groupId);
+  const groups = await listGroups(env, { fresh: true });
+  const known = new Set(groups.map((g) => g.id));
+  const valid = clean.filter((p) => known.has(p));
+  if (valid.length && inheritWouldCycle(groups, groupId, valid)) {
+    throw new ApiError(400, '身份组继承关系不能形成环，且继承层级最多 5 级', 'INHERIT_CYCLE');
+  }
+  const now = nowSec();
+  const stmts = [db.prepare('DELETE FROM role_group_inherits WHERE group_id = ?').bind(groupId)];
+  for (const pid of valid) {
+    stmts.push(db.prepare('INSERT OR IGNORE INTO role_group_inherits (group_id, parent_group_id, created_at) VALUES (?, ?, ?)').bind(groupId, pid, now));
+  }
+  await db.batch(stmts);
+  return valid;
+}
+
 function nowSec() {
   return Math.floor(Date.now() / 1000);
 }
@@ -107,6 +163,7 @@ export function validateGroupInput(body, { partial = false } = {}) {
   }
   if (!partial || body.badge !== undefined) out.badge = cleanString(body.badge ?? '', 2);
   if (!partial || body.permissions !== undefined) out.permissions = cleanPermList(body.permissions);
+  if (!partial || body.inherits !== undefined) out.inherits = cleanInheritIds(body.inherits);
   if (!partial || body.priority !== undefined) {
     const n = Number(body.priority ?? 0);
     out.priority = Number.isFinite(n) ? Math.max(-999, Math.min(999, Math.trunc(n))) : 0;
@@ -137,9 +194,18 @@ export async function createGroup(env, actor, input) {
       now,
     )
     .run();
+  let inherited = [];
+  if (input.inherits && input.inherits.length) {
+    inherited = await setGroupInherits(env, id, input.inherits);
+  }
   await bumpRbacCache(env);
   const group = await getGroup(env, id);
-  await logRoleEvent(env, { actor, action: 'group.create', group, detail: `创建身份组，含 ${(input.permissions || []).length} 项权限` });
+  await logRoleEvent(env, {
+    actor,
+    action: 'group.create',
+    group,
+    detail: `创建身份组，含 ${(input.permissions || []).length} 项权限${inherited.length ? `，继承 ${inherited.length} 个父组` : ''}`,
+  });
   return group;
 }
 
@@ -163,17 +229,25 @@ export async function updateGroupRow(env, actor, id, patch) {
     sets.push('permissions = ?');
     vals.push(JSON.stringify(patch.permissions));
   }
-  if (!sets.length) throw new ApiError(400, '没有可更新的字段', 'NO_FIELDS');
-  sets.push('updated_at = ?');
-  vals.push(nowSec(), id);
-  await db.prepare(`UPDATE role_groups SET ${sets.join(', ')} WHERE id = ?`).bind(...vals).run();
+  if (!sets.length && patch.inherits === undefined) throw new ApiError(400, '没有可更新的字段', 'NO_FIELDS');
+  if (sets.length) {
+    sets.push('updated_at = ?');
+    vals.push(nowSec(), id);
+    await db.prepare(`UPDATE role_groups SET ${sets.join(', ')} WHERE id = ?`).bind(...vals).run();
+  }
+  if (patch.inherits !== undefined) {
+    await setGroupInherits(env, id, patch.inherits);
+  }
   await bumpRbacCache(env);
   const group = await getGroup(env, id);
+  const detailParts = [];
+  if (patch.permissions !== undefined) detailParts.push(`权限 ${patch.permissions.length} 项`);
+  if (patch.inherits !== undefined) detailParts.push(`继承 ${(group.inherits || []).length} 个父组`);
   await logRoleEvent(env, {
     actor,
-    action: 'group.update',
+    action: patch.inherits !== undefined && patch.permissions === undefined ? 'group.inherit' : 'group.update',
     group,
-    detail: patch.permissions !== undefined ? `更新身份组（权限 ${patch.permissions.length} 项）` : '更新身份组信息',
+    detail: detailParts.length ? `更新身份组（${detailParts.join('，')}）` : '更新身份组信息',
   });
   return group;
 }
@@ -185,6 +259,11 @@ export async function deleteGroupRow(env, actor, id) {
   const group = await getGroup(env, id);
   const cnt = await db.prepare('SELECT COUNT(*) AS n FROM user_role_groups WHERE group_id = ?').bind(id).first();
   await db.prepare('DELETE FROM user_role_groups WHERE group_id = ?').bind(id).run();
+  try {
+    await db.prepare('DELETE FROM role_group_inherits WHERE group_id = ? OR parent_group_id = ?').bind(id, id).run();
+  } catch {
+    /* 旧库无继承表时忽略 */
+  }
   await db.prepare('DELETE FROM role_groups WHERE id = ?').bind(id).run();
   await bumpRbacCache(env);
   await logRoleEvent(env, { actor, action: 'group.delete', group, detail: `删除身份组（移除 ${Number(cnt?.n || 0)} 名成员）` });
@@ -375,11 +454,12 @@ export function normalizeCode(code) {
   return String(code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
-export async function createInviteCode(env, actor, group, { expiresInSec = 7 * 86400, maxUses = 1, note = '' } = {}) {
+export async function createInviteCode(env, actor, group, { expiresInSec = 7 * 86400, maxUses = 1, note = '', grantDays = 0 } = {}) {
   const kv = kvInvite(env);
   if (!kv) throw new ApiError(503, '授权码存储（KV_INVITE）未绑定', 'KV_UNAVAILABLE');
   const ttl = Math.max(300, Math.min(90 * 86400, Number(expiresInSec) || 7 * 86400));
   const uses = Math.max(1, Math.min(1000, Number(maxUses) || 1));
+  const grant = Math.max(0, Math.min(3650, Math.trunc(Number(grantDays) || 0)));
   // 16 位（去易混字符）授权码，形如 XXXX-XXXX-XXXX-XXXX
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let raw = '';
@@ -396,10 +476,16 @@ export async function createInviteCode(env, actor, group, { expiresInSec = 7 * 8
     expiresAt: now + ttl,
     maxUses: uses,
     uses: 0,
+    grantDays: grant,
     note: cleanString(note ?? '', 100),
   };
   await kv.put(CODE_KEY_PREFIX + hash, JSON.stringify(meta), { expirationTtl: ttl, metadata: meta });
-  await logRoleEvent(env, { actor, action: 'code.create', group, detail: `生成授权码（${uses} 次可用，${Math.round(ttl / 3600)} 小时有效）` });
+  await logRoleEvent(env, {
+    actor,
+    action: 'code.create',
+    group,
+    detail: `生成授权码（${uses} 次可用，${Math.round(ttl / 3600)} 小时有效${grant ? `，加入后 ${grant} 天到期` : ''}）`,
+  });
   return { code, hash: hash.slice(0, 12), ...meta };
 }
 
@@ -420,6 +506,7 @@ export async function listInviteCodes(env) {
         expiresAt: meta.expiresAt || (k.expiration ? k.expiration * 1000 : null),
         maxUses: Number(meta.maxUses || 1),
         uses: Number(meta.uses || 0),
+        grantDays: Number(meta.grantDays || 0),
         note: meta.note || '',
       });
     }
@@ -465,8 +552,10 @@ export async function redeemInviteCode(env, actor, rawCode, targetUserId = '', t
   }
   const group = await getGroup(env, meta.groupId);
   if (!group) throw new ApiError(404, '授权码对应的身份组已不存在', 'GROUP_NOT_FOUND');
+  const grantDays = Math.max(0, Math.min(3650, Math.trunc(Number(meta.grantDays) || 0)));
   const result = await assignGroupToUser(env, actor, targetUserId || actor.id, meta.groupId, {
     note: `授权码兑换${meta.note ? ` · ${meta.note}` : ''}`,
+    expiresAt: grantDays > 0 ? now + grantDays * 86400 : null,
   });
   const uses = Number(meta.uses || 0) + 1;
   if (uses >= Number(meta.maxUses || 1)) {

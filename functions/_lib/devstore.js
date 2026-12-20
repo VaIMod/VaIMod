@@ -1,6 +1,7 @@
 // Dev 账户存储网关客户端（v65）
 // Pages Functions 运行在 Maxkore 账户，wrangler.toml 绑定只能引用同账户资源；
-// Dev 账户的 4 个 D1（vaimod-events/aigc/community/ops）+ 4 个 KV（KV_EVENTS/AIGC/COMMUNITY/OPS）
+// Dev 账户的 4 个 D1（vaimod-events / vaimod-community / vaimod-community-ext / vaimod-ops）
+// 与 4 个 KV（KV_EVENTS / KV_COMMUNITY / KV_COMMUNITY_EXT / KV_OPS）
 // 通过 workers/dev-store 网关（Worker）以 Bearer 令牌访问。
 // 配置：wrangler.toml [vars] DEV_STORE_URL；密钥：Pages secret DEV_STORE_TOKEN。
 // 未配置时所有调用安全降级为 no-op（不影响主流程）。

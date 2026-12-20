@@ -222,6 +222,9 @@ export async function handleApi(ctx) {
           if (method === 'GET') res = await rbacRoutes.listMembersRoute(ctx, seg[2]);
           else if (method === 'POST') res = await rbacRoutes.assignMemberRoute(ctx, seg[2]);
           else return methodNotAllowed();
+        } else if (seg.length === 5 && seg[3] === 'members' && seg[4] === 'bulk') {
+          if (method !== 'POST') return methodNotAllowed();
+          res = await rbacRoutes.bulkAssignMemberRoute(ctx, seg[2]);
         } else if (seg.length === 5 && seg[3] === 'members') {
           if (method !== 'DELETE') return methodNotAllowed();
           res = await rbacRoutes.unassignMemberRoute(ctx, seg[2], seg[4]);

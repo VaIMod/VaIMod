@@ -177,6 +177,7 @@ const state = {
   roleMembers: [],
   roleMembersGroup: null,
   roleCodeShown: null,
+  permOnlySelected: false,
   detailGrants: null,
 };
 
@@ -2324,6 +2325,9 @@ const ROLE_EVENT_LABELS = {
   'code.create': '生成授权码',
   'code.revoke': '撤销授权码',
   'code.redeem': '兑换授权码',
+  'group.reassign': '重新分配身份组',
+  'group.inherit': '调整身份组继承',
+  'group.bulk_assign': '批量分配身份组成员',
 };
 
 let catalogPromise = null;
@@ -2345,6 +2349,76 @@ function permLabelOf(key) {
   }
   const item = state.permByKey && state.permByKey.get(key);
   return item ? item.label : key;
+}
+
+function groupPermSet(gid, seen = new Set()) {
+  const out = new Set();
+  if (!gid || seen.has(gid)) return out;
+  seen.add(gid);
+  const g = (state.groups || []).find((x) => x.id === gid);
+  if (!g) return out;
+  for (const k of g.permissions || []) out.add(k);
+  for (const pid of g.inherits || []) for (const k of groupPermSet(pid, seen)) out.add(k);
+  return out;
+}
+
+function groupDescendantIds(gid) {
+  const out = new Set([gid]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const g of state.groups || []) {
+      if (out.has(g.id)) continue;
+      if ((g.inherits || []).some((p) => out.has(p))) {
+        out.add(g.id);
+        changed = true;
+      }
+    }
+  }
+  return out;
+}
+
+function draftEffectiveSet() {
+  const draft = state.groupDraft;
+  const out = new Set();
+  if (!draft) return out;
+  for (const k of draft.permissions) out.add(k);
+  for (const pid of draft.inherits || []) for (const k of groupPermSet(pid, new Set([draft.id || '__draft__']))) out.add(k);
+  return out;
+}
+
+function renderInheritPicker(selfId) {
+  const box = $('groupInheritBox');
+  if (!box) return;
+  clear(box);
+  const draft = state.groupDraft;
+  if (!draft) return;
+  const canInherit = hasPerm('role.group.inherit');
+  const blocked = selfId ? groupDescendantIds(selfId) : new Set();
+  const options = (state.groups || []).filter((g) => g.id !== selfId && !blocked.has(g.id));
+  if (!options.length) {
+    box.appendChild(el('span', { class: 'ac-inherit-empty', text: '暂无可继承的身份组，创建更多身份组后可在此选择父组' }));
+    return;
+  }
+  if (!canInherit) {
+    box.appendChild(el('span', { class: 'ac-inherit-empty', text: '当前账号没有「配置身份组继承」权限，继承关系只读' }));
+  }
+  for (const g of options) {
+    const checked = draft.inherits.has(g.id);
+    const cb = el('input', { type: 'checkbox', checked, disabled: !canInherit });
+    const opt = el('label', { class: 'ac-inherit-opt' + (checked ? ' on' : '') },
+      cb,
+      el('span', { class: `ac-color-dot ac-tone-dot-${colorDot(g.color)}` }),
+      el('span', { text: `${g.name}（${(g.permissions || []).length} 项）` }),
+    );
+    cb.addEventListener('change', () => {
+      if (cb.checked) draft.inherits.add(g.id);
+      else draft.inherits.delete(g.id);
+      opt.classList.toggle('on', cb.checked);
+      updatePermCount();
+    });
+    box.appendChild(opt);
+  }
 }
 
 async function ensureCatalog() {
@@ -2494,10 +2568,17 @@ function renderRoleGroups() {
         el('strong', { text: g.name }),
         g.isSystem ? el('span', { class: 'pm-badge', text: '内置' }) : null,
       ),
-      el('span', { class: 'ac-group-count', text: `${(g.permissions || []).length} 项权限` }),
+      el('span', { class: 'ac-group-count', text: `${groupPermSet(g.id).size} 项权限` }),
     );
     card.appendChild(head);
     card.appendChild(el('p', { class: 'ac-group-desc', text: g.description || '暂无说明' }));
+    const inheritedNames = (g.inherits || []).map((pid) => ((state.groups || []).find((x) => x.id === pid) || {}).name || pid);
+    if (inheritedNames.length) {
+      const inhBox = el('div', { class: 'ac-group-inherits' });
+      inhBox.appendChild(el('span', { class: 'pm-hint', text: '继承自：' }));
+      for (const nm of inheritedNames) inhBox.appendChild(el('span', { class: 'ac-inherit-chip', text: nm }));
+      card.appendChild(inhBox);
+    }
     const active = Number(g.activeMemberCount ?? g.memberCount ?? 0);
     const all = Number(g.memberCount ?? active);
     const meta = el('div', { class: 'ac-group-meta' },
@@ -2505,7 +2586,7 @@ function renderRoleGroups() {
       el('span', { text: `优先级 ${g.priority ?? 0}` }),
     );
     card.appendChild(meta);
-    const perms = g.permissions || [];
+    const perms = [...groupPermSet(g.id)];
     const pv = el('div', { class: 'ac-group-perms' });
     for (const k of perms.slice(0, 6)) pv.appendChild(el('span', { class: 'ac-perm-chip', text: permLabelOf(k), title: k }));
     if (perms.length > 6) pv.appendChild(el('span', { class: 'ac-perm-chip ac-perm-more', text: `+${perms.length - 6}` }));
@@ -2586,7 +2667,8 @@ function renderGroupColors(selected) {
 function updatePermCount() {
   const box = $('permCount');
   if (!box || !state.groupDraft || !state.catalog) return;
-  box.textContent = `已选 ${state.groupDraft.permissions.size} 项 / 共 ${state.catalog.total || 0} 项`;
+  const eff = draftEffectiveSet().size;
+  box.textContent = `已选 ${state.groupDraft.permissions.size} 项${eff > state.groupDraft.permissions.size ? `（含继承共 ${eff} 项）` : ''} / 共 ${state.catalog.total || 0} 项`;
 }
 
 function renderPermPicker() {
@@ -2598,6 +2680,7 @@ function renderPermPicker() {
   if (!cat || !draft) return;
   const editable = !draft.id || hasPerm('role.group.permission.edit');
   const q = String(($('permSearch') && $('permSearch').value) || '').trim().toLowerCase();
+  const onlySel = !!($('permOnlySelected') && $('permOnlySelected').checked);
   updatePermCount();
   if (!editable) {
     box.appendChild(el('p', { class: 'ac-hint', text: '当前账号没有「修改身份组权限」权限，权限选择只读。可编辑名称、说明与颜色。' }));
@@ -2605,19 +2688,21 @@ function renderPermPicker() {
   let shown = 0;
   for (const grp of cat.groups || []) {
     const perms = (cat.permissions || []).filter((p) => p.group === grp.id);
-    const list = q
+    let list = q
       ? perms.filter((p) => p.key.toLowerCase().includes(q) || String(p.label || '').toLowerCase().includes(q) || String(p.desc || '').toLowerCase().includes(q))
       : perms;
+    if (onlySel) list = list.filter((p) => draft.permissions.has(p.key));
     if (!list.length) continue;
     shown += 1;
+    const selInGroup = list.filter((p) => draft.permissions.has(p.key)).length;
     const groupBox = el('div', { class: 'ac-perm-group' });
     const allOn = list.every((p) => draft.permissions.has(p.key));
     const ghead = el('div', { class: 'ac-perm-group-head' },
       el('span', { class: `ac-perm-dot ac-tone-dot-${colorDot(grp.color)}` }),
-      el('strong', { text: `${grp.label}（${list.length}）` }),
+      el('strong', { text: `${grp.label}（${list.length}${selInGroup ? ` · 已选 ${selInGroup}` : ''}）` }),
       el('span', { class: 'ac-hint', text: grp.desc || '' }),
     );
-    if (editable && !q) {
+    if (editable) {
       ghead.appendChild(
         el('button', {
           type: 'button',
@@ -2659,7 +2744,7 @@ function renderPermPicker() {
     box.appendChild(groupBox);
   }
   if (!shown) {
-    box.appendChild(el('div', { class: 'ac-empty' }, el('p', { text: q ? `没有匹配「${q}」的权限` : '权限目录为空' })));
+    box.appendChild(el('div', { class: 'ac-empty' }, el('p', { text: onlySel ? '还没有勾选任何权限' : q ? `没有匹配「${q}」的权限` : '权限目录为空' })));
   }
 }
 
@@ -2674,7 +2759,11 @@ async function openGroupDialog(g) {
   form.reset();
   $('groupFormMsg').hidden = true;
   const isEdit = !!g;
-  state.groupDraft = { id: isEdit ? g.id : '', permissions: new Set(isEdit ? g.permissions || [] : []) };
+  state.groupDraft = {
+    id: isEdit ? g.id : '',
+    permissions: new Set(isEdit ? g.permissions || [] : []),
+    inherits: new Set(isEdit ? g.inherits || [] : []),
+  };
   $('groupDialogTitle').textContent = isEdit ? `编辑身份组：${g.name}` : '新建身份组';
   form.elements.id.value = isEdit ? g.id : '';
   form.elements.name.value = isEdit ? g.name : '';
@@ -2692,6 +2781,8 @@ async function openGroupDialog(g) {
   tplSel.disabled = !canEditPerms;
   $('permSearch').value = '';
   $('permClearBtn').disabled = !canEditPerms;
+  if ($('permOnlySelected')) $('permOnlySelected').checked = false;
+  renderInheritPicker(isEdit ? g.id : '');
   renderPermPicker();
   $('groupSaveBtn').disabled = false;
   const dlg = $('groupDialog');
@@ -2722,6 +2813,7 @@ async function submitGroup(e) {
   };
   const editingPerms = !id || hasPerm('role.group.permission.edit');
   if (editingPerms) body.permissions = [...draft.permissions];
+  if (!id || hasPerm('role.group.inherit')) body.inherits = [...(draft.inherits || [])];
   btn.disabled = true;
   try {
     if (id) await api('/admin/role-groups/' + encodeURIComponent(id), { method: 'PATCH', body });
@@ -2749,6 +2841,10 @@ async function openMembersDialog(g) {
   $('memberMsg').hidden = true;
   const addBox = $('memberAddBox');
   if (addBox) addBox.hidden = !hasPerm('role.group.assign');
+  const bulkBox = $('memberBulkBox');
+  if (bulkBox) bulkBox.hidden = !hasPerm('role.group.assign');
+  if ($('memberBulkInput')) $('memberBulkInput').value = '';
+  if ($('memberBulkMsg')) $('memberBulkMsg').hidden = true;
   renderMemberList(true);
   const dlg = $('membersDialog');
   if (!dlg.open) dlg.showModal();
@@ -2861,6 +2957,47 @@ async function addMember() {
   }
 }
 
+async function addMemberBulk() {
+  const g = state.roleMembersGroup;
+  if (!g) return;
+  const msg = $('memberBulkMsg');
+  msg.hidden = true;
+  const raw = String($('memberBulkInput').value || '').trim();
+  if (!raw) {
+    msg.textContent = '请输入至少一个用户名或用户 ID';
+    msg.hidden = false;
+    return;
+  }
+  const usernames = [...new Set(raw.split(/[\n,，;；\s]+/).map((x) => x.trim()).filter(Boolean))];
+  if (usernames.length > 100) {
+    msg.textContent = '一次最多批量分配 100 个用户，请分批提交';
+    msg.hidden = false;
+    return;
+  }
+  const btn = $('memberBulkBtn');
+  btn.disabled = true;
+  try {
+    const res = await api(`/admin/role-groups/${encodeURIComponent(g.id)}/members/bulk`, {
+      method: 'POST',
+      body: { usernames, note: $('memberNoteInput').value.trim() },
+    });
+    const failed = (res.failures || []).map((f) => `${f.username}（${f.reason}）`).join('；');
+    toast(`批量分配完成：成功 ${res.assigned || 0} 人${res.failed ? `，失败 ${res.failed} 人` : ''}`, res.failed ? 'err' : 'ok');
+    if (failed) {
+      msg.textContent = `失败：${failed}`;
+      msg.hidden = false;
+    }
+    $('memberBulkInput').value = '';
+    await loadMembers(g);
+    refreshRoleGroupsQuietly();
+  } catch (err) {
+    msg.textContent = err.message || '批量分配失败';
+    msg.hidden = false;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // ---------- 授权码 ----------
 
 function renderCodeForm() {
@@ -2884,11 +3021,19 @@ function renderCodeForm() {
     el('option', { value: '2592000', text: '30 天有效' }),
     el('option', { value: '7776000', text: '90 天有效' }),
   );
+  const grant = el('select', { id: 'codeGrantDays', 'aria-label': '加入后有效期', title: '兑换后身份组资格的有效期' },
+    el('option', { value: '0', text: '永久有效' }),
+    el('option', { value: '7', text: '7 天后到期' }),
+    el('option', { value: '30', text: '30 天后到期' }),
+    el('option', { value: '90', text: '90 天后到期' }),
+    el('option', { value: '365', text: '365 天后到期' }),
+  );
   box.append(
     el('div', { class: 'ac-role-code-row' },
       el('label', { class: 'ac-role-code-field' }, el('span', { text: '身份组' }), sel),
       el('label', { class: 'ac-role-code-field ac-role-code-num' }, el('span', { text: '可用次数' }), uses),
       el('label', { class: 'ac-role-code-field ac-role-code-exp' }, el('span', { text: '有效期' }), exp),
+      el('label', { class: 'ac-role-code-field ac-role-code-exp' }, el('span', { text: '加入后有效期' }), grant),
     ),
   );
   const note = el('input', { id: 'codeNote', maxlength: '100', placeholder: '备注（可选，仅管理员可见）', 'aria-label': '授权码备注' });
@@ -2910,9 +3055,10 @@ async function createCode() {
         maxUses: Number(($('codeMaxUses') && $('codeMaxUses').value) || 1),
         expiresInSec: Number(($('codeExpires') && $('codeExpires').value) || 604800),
         note: ($('codeNote') && $('codeNote').value.trim()) || '',
+        grantDays: Number(($('codeGrantDays') && $('codeGrantDays').value) || 0),
       },
     });
-    state.roleCodeShown = { code: data.code, groupName: data.groupName, maxUses: data.maxUses, expiresAt: data.expiresAt };
+    state.roleCodeShown = { code: data.code, groupName: data.groupName, maxUses: data.maxUses, expiresAt: data.expiresAt, grantDays: data.grantDays || 0 };
     if ($('codeNote')) $('codeNote').value = '';
     toast('授权码已生成，请立即复制保存（仅本次显示）');
     renderCodeShown();
@@ -2938,7 +3084,7 @@ function renderCodeShown() {
   box.append(
     el('div', { class: 'ac-code-shown-head' },
       el('strong', { text: `新授权码 · ${s.groupName}` }),
-      el('span', { class: 'ac-hint', text: `可用 ${s.maxUses} 次 · ${fmtTime(s.expiresAt)} 到期 · 仅本次显示` }),
+      el('span', { class: 'ac-hint', text: `可用 ${s.maxUses} 次${s.grantDays ? ` · 加入后 ${s.grantDays} 天到期` : ''} · ${fmtTime(s.expiresAt)} 到期 · 仅本次显示` }),
     ),
     el('div', { class: 'ac-code-shown-row' },
       el('code', { class: 'ac-code-value', text: s.code }),
@@ -2979,7 +3125,7 @@ async function loadRoleCodes() {
             c.note ? el('span', { class: 'pm-hint ac-ellipsis', text: c.note }) : null,
           ),
           el('div', { class: 'ac-cell' }, el('span', { class: 'pm-badge', text: `${remaining} / ${c.maxUses}` })),
-          el('div', { class: 'ac-cell' }, el('span', { class: 'ac-ellipsis pm-hint', text: fmtTime(c.expiresAt) })),
+          el('div', { class: 'ac-cell' }, el('span', { class: 'ac-ellipsis pm-hint', text: `${fmtTime(c.expiresAt)}${c.grantDays ? ` · 加入后 ${c.grantDays} 天` : ''}` })),
           el('div', { class: 'ac-cell ac-right' },
             canRevoke
               ? el('button', {
@@ -3129,7 +3275,7 @@ async function loadUserGrants(u) {
   try {
     const jobs = [api(`/admin/users/${encodeURIComponent(u.id)}/grants`)];
     jobs.push(hasPerm('role.group.view') && !state.groupsLoaded ? ensureGroups().catch(() => null) : Promise.resolve(null));
-    jobs.push(hasPerm('role.override.set') && !state.catalog ? ensureCatalog().catch(() => null) : Promise.resolve(null));
+    jobs.push(hasAnyPerm(['role.override.set', 'role.group.view']) && !state.catalog ? ensureCatalog().catch(() => null) : Promise.resolve(null));
     const [data] = await Promise.all(jobs);
     if (state.detailUser !== u) return;
     state.detailGrants = data;
@@ -3199,6 +3345,25 @@ function buildUserRbacBox(u) {
           : `有效权限：${effective.count || 0} 项（角色默认 + 身份组 − 拒绝覆盖）。用户级「拒绝」优先于身份组。`,
     }),
   );
+  const effList = Array.isArray(effective.permissions) ? effective.permissions : [];
+  if (!isRoot && effList.length) {
+    const det = el('details', { class: 'ac-grant-details' });
+    det.appendChild(el('summary', { text: `查看有效权限明细（${effList.length} 项）` }));
+    const wrapP = el('div', { class: 'ac-grant-perms' });
+    const grps = (state.catalog && state.catalog.groups) || [{ id: '', label: '有效权限' }];
+    for (const grp of grps) {
+      const keys = grp.id ? effList.filter((k) => ((state.permByKey && state.permByKey.get(k) && state.permByKey.get(k).group) || k.split('.')[0]) === grp.id) : effList;
+      if (!keys.length) continue;
+      const row = el('div', { class: 'ac-grant-eff' });
+      row.appendChild(el('strong', { text: `${grp.label}（${keys.length}）` }));
+      const cap = grp.id ? 12 : 30;
+      for (const k of keys.slice(0, cap)) row.appendChild(el('span', { class: 'ac-perm-chip', text: permLabelOf(k), title: k }));
+      if (keys.length > cap) row.appendChild(el('span', { class: 'ac-perm-chip ac-perm-more', text: `+${keys.length - cap}` }));
+      wrapP.appendChild(row);
+    }
+    det.appendChild(wrapP);
+    box.appendChild(det);
+  }
   if (isRoot) return box;
 
   const reloadGrants = () => {
@@ -3460,6 +3625,12 @@ $('membersDialog').addEventListener('click', (e) => {
   if (e.target === $('membersDialog')) $('membersDialog').close();
 });
 $('memberAddBtn').addEventListener('click', addMember);
+if ($('memberBulkBtn')) $('memberBulkBtn').addEventListener('click', addMemberBulk);
+if ($('permOnlySelected')) {
+  $('permOnlySelected').addEventListener('change', () => {
+    if (state.groupDraft) renderPermPicker();
+  });
+}
 $('redeemCodeBtn').addEventListener('click', redeemCode);
 
 $('reviewClose').addEventListener('click', () => $('reviewDialog').close());

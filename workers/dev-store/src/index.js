@@ -9,13 +9,13 @@
 //   POST /kv/delete { ns, key }
 //   POST /kv/list { ns, prefix?, limit?, cursor? }
 
-const D1 = { events: 'DB_EVENTS', aigc: 'DB_AIGC', community: 'DB_COMMUNITY', ops: 'DB_OPS' };
-const KV = { events: 'KV_EVENTS', aigc: 'KV_AIGC', community: 'KV_COMMUNITY', ops: 'KV_OPS' };
+const D1 = { events: 'DB_EVENTS', community: 'DB_COMMUNITY', ext: 'DB_COMMUNITY_EXT', ops: 'DB_OPS' };
+const KV = { events: 'KV_EVENTS', community: 'KV_COMMUNITY', ext: 'KV_COMMUNITY_EXT', ops: 'KV_OPS' };
 
 const TABLES = {
   events: ['events', 'event_counters'],
-  aigc: ['aigc_models', 'aigc_jobs', 'aigc_works', 'aigc_prompts', 'aigc_assets', 'aigc_credits'],
   community: ['community_posts', 'community_comments', 'community_reactions', 'community_follows', 'community_collections', 'community_tags'],
+  ext: ['community_topics', 'community_events', 'community_event_enrolls', 'community_reports', 'community_appeals', 'community_polls', 'community_creator_apps', 'community_works', 'community_collection_folders'],
   ops: ['ops_kv_index', 'ops_task_runs', 'ops_config', 'ops_snapshots', 'ops_quota_audit'],
 };
 

@@ -54,3 +54,12 @@ CREATE TABLE IF NOT EXISTS role_events (
 );
 CREATE INDEX IF NOT EXISTS idx_role_events_created ON role_events (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_role_events_target ON role_events (target_user_id, created_at DESC);
+
+-- v66：身份组继承（子身份组自动获得父身份组的全部权限，多级递归 + 环检测）
+CREATE TABLE IF NOT EXISTS role_group_inherits (
+  group_id TEXT NOT NULL,
+  parent_group_id TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (group_id, parent_group_id)
+);
+CREATE INDEX IF NOT EXISTS idx_group_inherits_parent ON role_group_inherits (parent_group_id);

@@ -11,8 +11,8 @@
 <link rel="icon" type="image/svg+xml" href="./assets/logo.svg">
 <script src="./assets/theme-init.js"></script>
 <script src="./assets/config.js"></script>
-<link rel="stylesheet" href="./assets/pm.css?v=65">
-<link rel="stylesheet" href="./assets/admin.css?v=65">
+<link rel="stylesheet" href="./assets/pm.css?v=66">
+<link rel="stylesheet" href="./assets/admin.css?v=66">
 </head>
 <body class="ac-body">
 <div id="acShell" class="ac-shell ac-gated">
@@ -145,7 +145,7 @@
           <div class="ac-page-head">
             <div>
               <h2 class="ac-section-title">身份组与权限</h2>
-              <p>从细粒度权限目录中自由组合出自定义身份组，创建后可将身份组分配给任意账户（成员关系即时生效，无需重新登录）。支持授权码加入、用户级权限覆盖、导入导出与权限变更记录；内置角色是系统默认权限基线，身份组在其之上追加权限。</p>
+              <p>从细粒度权限目录中自由组合出自定义身份组，创建后可将身份组分配给任意账户（成员关系即时生效，无需重新登录）。支持继承父身份组、批量分配成员、授权码加入（可设置加入后有效期）、用户级权限覆盖、导入导出与权限变更记录；内置角色是系统默认权限基线，身份组在其之上追加权限。</p>
             </div>
             <div class="ac-ud-row ac-role-tools">
               <button type="button" id="refreshRolesBtn" class="pm-btn pm-btn-ghost pm-btn-sm">刷新</button>
@@ -456,6 +456,9 @@
         <label class="pm-field span2"><span>从模板快速填入（可选，会覆盖当前权限选择）</span>
           <select id="groupTemplateSelect"><option value="">不使用模板</option></select>
         </label>
+        <div class="pm-field span2"><span>继承父身份组（可选：自动获得父组的全部权限，最多 5 级，禁止成环）</span>
+          <div id="groupInheritBox" class="ac-inherit-box" role="group" aria-label="继承父身份组"></div>
+        </div>
       </div>
       <div class="ac-perm-head">
         <div>
@@ -465,6 +468,7 @@
         <div class="ac-perm-tools">
           <input id="permSearch" type="search" placeholder="搜索权限名称 / key" aria-label="搜索权限">
           <button type="button" id="permClearBtn" class="pm-btn pm-btn-ghost pm-btn-sm">清空已选</button>
+          <label class="ac-perm-only"><input type="checkbox" id="permOnlySelected"><span>仅看已选</span></label>
         </div>
       </div>
       <div id="permPicker" class="ac-perm-picker"></div>
@@ -488,6 +492,11 @@
       <input id="memberExpireInput" type="datetime-local" aria-label="到期时间（可选）" title="到期时间（可选，留空表示永久有效）">
       <button type="button" id="memberAddBtn" class="pm-btn pm-btn-primary pm-btn-sm">分配到该身份组</button>
     </div>
+    <div id="memberBulkBox" class="ac-member-bulk">
+      <textarea id="memberBulkInput" rows="2" maxlength="4000" placeholder="批量分配：每行或用逗号分隔多个用户名 / 用户 ID（@name），最多 100 个" aria-label="批量分配用户名"></textarea>
+      <button type="button" id="memberBulkBtn" class="pm-btn pm-btn-sm">批量分配</button>
+    </div>
+    <p id="memberBulkMsg" class="pm-error" role="alert" hidden></p>
     <p id="memberMsg" class="pm-error" role="alert" hidden></p>
     <div id="memberList" class="ac-member-list" aria-live="polite"></div>
     <div class="ac-ud-row" style="margin-top:10px">
@@ -496,6 +505,6 @@
   </div>
 </dialog>
 
-<script type="module" src="./assets/admin.js?v=65"></script>
+<script type="module" src="./assets/admin.js?v=66"></script>
 </body>
 </html>

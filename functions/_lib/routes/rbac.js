@@ -29,6 +29,7 @@ import {
   ROLE_PERMS,
   ROLE_CATALOG,
   GROUP_TEMPLATES,
+  bumpRbacCache,
   can,
   expandPermList,
   getGroup,
@@ -52,6 +53,7 @@ import {
   logRoleEvent,
   redeemInviteCode,
   replaceOverrides,
+  setGroupInherits,
   revokeInviteCode,
   unassignGroupFromUser,
   updateGroupRow,
@@ -93,7 +95,7 @@ export async function catalog(ctx) {
     })),
     templates: GROUP_TEMPLATES,
     colors: GROUP_COLORS,
-    my: { wildcard: auth.wildcard, permissions: [...auth.perms].slice(0, 400) },
+    my: { wildcard: auth.wildcard, permissions: [...auth.perms].slice(0, 2000) },
   });
 }
 
@@ -137,6 +139,9 @@ export async function createGroupRoute(ctx) {
   const body = await readJson(request, 60_000);
   const input = validateGroupInput(body);
   if ((input.permissions || []).length) await requireGroupPermissionEdit(auth, env, request);
+  if ((input.inherits || []).length && !can(auth.grant, 'role.group.inherit')) {
+    throw new ApiError(403, '权限不足：需要「配置身份组继承」权限', 'PERMISSION_DENIED', { permission: 'role.group.inherit' });
+  }
   const group = await createGroup(env, auth.user, input);
   await audit(env, request, auth.user.id, 'role.group.create', 'role_group', group.id, `${group.name}（${group.permissions.length} 项权限）`);
   return ok({ group: { ...group, memberCount: 0, activeMemberCount: 0 } });
@@ -162,6 +167,9 @@ export async function updateGroupRoute(ctx, id) {
   const body = await readJson(request, 60_000);
   const patch = validateGroupInput(body, { partial: true });
   if (patch.permissions !== undefined) await requireGroupPermissionEdit(auth, env, request);
+  if (patch.inherits !== undefined && !can(auth.grant, 'role.group.inherit')) {
+    throw new ApiError(403, '权限不足：需要「配置身份组继承」权限', 'PERMISSION_DENIED', { permission: 'role.group.inherit' });
+  }
   const group = await updateGroupRow(env, auth.user, id, patch);
   await audit(
     env,
@@ -198,6 +206,7 @@ export async function copyGroupRoute(ctx, id) {
   }
   await rbacRate(env, request);
   const src = await loadGroupRow(env, id);
+  const srcGroup = await getGroup(env, id);
   const db = ensureRbac(env);
   let name = `${src.name} 副本`.slice(0, 24);
   for (let i = 2; i < 50; i++) {
@@ -214,6 +223,7 @@ export async function copyGroupRoute(ctx, id) {
     badge: src.badge || '',
     permissions: JSON.parse(src.permissions || '[]'),
     priority: Number(src.priority || 0),
+    inherits: can(auth.grant, 'role.group.inherit') ? srcGroup?.inherits || [] : [],
   });
   await audit(env, request, auth.user.id, 'role.group.copy', 'role_group', group.id, `${src.name} → ${group.name}`);
   return ok({ group });
@@ -223,9 +233,10 @@ export async function exportGroupsRoute(ctx) {
   const { env, request } = ctx;
   await requirePerm(env, request, 'role.group.export');
   const groups = await listGroups(env, { fresh: true });
+  const nameById = new Map(groups.map((g) => [g.id, g.name]));
   return ok({
     exportedAt: Math.floor(Date.now() / 1000),
-    version: 1,
+    version: 2,
     groups: groups.map((g) => ({
       name: g.name,
       description: g.description,
@@ -233,6 +244,8 @@ export async function exportGroupsRoute(ctx) {
       badge: g.badge,
       priority: g.priority,
       permissions: g.permissions,
+      inherits: g.inherits || [],
+      inheritNames: (g.inherits || []).map((pid) => nameById.get(pid)).filter(Boolean),
     })),
   });
 }
@@ -248,10 +261,14 @@ export async function importGroupsRoute(ctx) {
   if (!list.length) throw new ApiError(400, '没有可导入的身份组', 'NO_GROUPS');
   const db = ensureRbac(env);
   let created = 0;
+  let linked = 0;
   const skipped = [];
+  const createdPairs = [];
   for (const raw of list) {
     try {
       const input = validateGroupInput(raw || {});
+      // 继承关系在第二阶段按名称解析（允许引用同一批导入里的新身份组）
+      input.inherits = [];
       const dup = await db.prepare('SELECT id FROM role_groups WHERE name = ? COLLATE NOCASE').bind(input.name).first();
       if (dup) {
         skipped.push({ name: input.name, reason: '同名身份组已存在' });
@@ -259,12 +276,29 @@ export async function importGroupsRoute(ctx) {
       }
       const g = await createGroup(env, auth.user, input);
       created += 1;
+      createdPairs.push({ raw, group: g });
       await audit(env, request, auth.user.id, 'role.group.import', 'role_group', g.id, `${g.name}（${g.permissions.length} 项权限）`);
     } catch (err) {
       skipped.push({ name: String(raw?.name || ''), reason: err instanceof ApiError ? err.message : '格式错误' });
     }
   }
-  return ok({ created, skipped });
+  if (createdPairs.length) {
+    const all = await listGroups(env, { fresh: true });
+    const idByName = new Map(all.map((g) => [String(g.name).toLowerCase(), g.id]));
+    for (const { raw, group } of createdPairs) {
+      const names = Array.isArray(raw?.inheritNames) ? raw.inheritNames : [];
+      const ids = names.map((n) => idByName.get(String(n || '').toLowerCase())).filter((x) => x && x !== group.id);
+      if (!ids.length) continue;
+      try {
+        await setGroupInherits(env, group.id, ids);
+        linked += 1;
+      } catch (err) {
+        skipped.push({ name: group.name, reason: err instanceof ApiError ? err.message : '继承关系无效' });
+      }
+    }
+    if (linked) await bumpRbacCache(env);
+  }
+  return ok({ created, linked, skipped });
 }
 
 // ---------------- 成员 ----------------
@@ -309,6 +343,56 @@ export async function assignMemberRoute(ctx, id) {
   return ok(res);
 }
 
+export async function bulkAssignMemberRoute(ctx, id) {
+  const { env, request } = ctx;
+  assertSameSite(request, ctx.url, ctx.env);
+  const auth = await requirePerm(env, request, 'role.group.assign', { web: true });
+  await rbacRate(env, request, 'admin-rbac-bulk');
+  const body = await readJson(request, 30_000);
+  const rawList = Array.isArray(body.usernames) ? body.usernames : String(body.usernames || '').split(/[\n,，;；\s]+/);
+  const names = [...new Set(rawList.map((x) => String(x || '').trim().replace(/^@/, '')).filter(Boolean))].slice(0, 100);
+  if (!names.length) throw new ApiError(400, '请至少填写一个用户名或用户 ID', 'USER_REQUIRED');
+  if (!can(auth.grant, 'role.group.member.bulk') && names.length > 1) {
+    throw new ApiError(403, '批量分配需要「批量分配身份组成员」权限', 'PERMISSION_DENIED', { permission: 'role.group.member.bulk' });
+  }
+  const group = await getGroup(env, id);
+  if (!group) throw new ApiError(404, '身份组不存在', 'NOT_FOUND');
+  let expiresAt = null;
+  if (body.expiresAt !== null && body.expiresAt !== undefined && body.expiresAt !== '') {
+    const n = Number(body.expiresAt);
+    if (!Number.isFinite(n) || n <= Math.floor(Date.now() / 1000)) {
+      throw new ApiError(400, '过期时间必须晚于当前时间', 'BAD_EXPIRES');
+    }
+    expiresAt = Math.trunc(n);
+  }
+  const note = cleanString(body.note ?? '', 100);
+  const done = [];
+  const failed = [];
+  for (const who of names) {
+    let userId = who;
+    if (!/^u_|^[0-9a-f-]{8,}$/i.test(who)) {
+      const u = await env.DB.prepare('SELECT id FROM users WHERE username = ? COLLATE NOCASE').bind(who).first();
+      if (u) userId = u.id;
+    }
+    try {
+      const res = await assignGroupToUser(env, auth.user, userId, id, { expiresAt, note });
+      done.push({ username: res.user.username, userId: res.user.id });
+    } catch (err) {
+      failed.push({ username: who, reason: err instanceof ApiError ? err.message : '分配失败' });
+    }
+  }
+  if (done.length) {
+    await logRoleEvent(env, {
+      actor: auth.user,
+      action: 'group.bulk_assign',
+      group,
+      detail: `批量分配身份组：成功 ${done.length} 人${failed.length ? `，失败 ${failed.length} 人` : ''}`,
+    });
+    await audit(env, request, auth.user.id, 'role.group.bulk_assign', 'role_group', id, `${group.name}：成功 ${done.length}，失败 ${failed.length}`);
+  }
+  return ok({ assigned: done.length, failed: failed.length, done, failures: failed });
+}
+
 export async function unassignMemberRoute(ctx, id, userId) {
   const { env, request } = ctx;
   assertSameSite(request, ctx.url, ctx.env);
@@ -340,9 +424,10 @@ export async function createCodeRoute(ctx, id) {
     expiresInSec: body.expiresInSec,
     maxUses: body.maxUses,
     note: body.note,
+    grantDays: body.grantDays,
   });
   await audit(env, request, auth.user.id, 'role.group.code_create', 'role_group', id, `${group.name} · ${res.maxUses} 次 · ${res.hash}`);
-  return ok({ code: res.code, id: res.hash, groupId: group.id, groupName: group.name, expiresAt: res.expiresAt, maxUses: res.maxUses });
+  return ok({ code: res.code, id: res.hash, groupId: group.id, groupName: group.name, expiresAt: res.expiresAt, maxUses: res.maxUses, grantDays: res.grantDays });
 }
 
 export async function revokeCodeRoute(ctx, hash) {

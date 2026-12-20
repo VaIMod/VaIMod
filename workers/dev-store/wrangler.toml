@@ -1,5 +1,5 @@
 # vaimod-dev-store：Dev 账户侧存储网关（Worker）
-# 把 Dev 账户下的 4 个 D1 + 4 个 KV 以受令牌保护的 HTTP 接口暴露给 Maxkore 账户的 Pages Functions
+# 把 Dev 账户下的 4 个 D1（事件 / 社区 / 社区扩展 / 运维）+ 4 个 KV 以受令牌保护的 HTTP 接口暴露给 Maxkore 账户的 Pages Functions
 # （Pages 的 wrangler.toml 绑定只能引用同账户资源，跨账户只能走网关）。
 # 部署：CLOUDFLARE_ACCOUNT_ID=862a68f9f4dc08cbb4400d000ed4c509 npx wrangler deploy --config workers/dev-store/wrangler.toml
 name = "vaimod-dev-store"
@@ -14,9 +14,9 @@ database_name = "vaimod-events"
 database_id = "bdbe1c1e-1f2a-409a-908d-5bb17ac27371"
 
 [[d1_databases]]
-binding = "DB_AIGC"
-database_name = "vaimod-aigc"
-database_id = "02c09caf-2388-4144-b728-504ea1559c8a"
+binding = "DB_COMMUNITY_EXT"
+database_name = "vaimod-community-ext"
+database_id = "07dcd2fe-0c9b-4ab6-ac99-6540d24f7794"
 
 [[d1_databases]]
 binding = "DB_COMMUNITY"
@@ -33,8 +33,8 @@ binding = "KV_EVENTS"
 id = "67dd3e303e9f47e59af6219579d5fe4b"
 
 [[kv_namespaces]]
-binding = "KV_AIGC"
-id = "06f2a42959a1477cb1f68f23b0f3f743"
+binding = "KV_COMMUNITY_EXT"
+id = "157f7ae0d32744738d8968b39c543f78"
 
 [[kv_namespaces]]
 binding = "KV_COMMUNITY"
