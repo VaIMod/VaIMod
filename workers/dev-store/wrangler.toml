@@ -28,6 +28,12 @@ binding = "DB_OPS"
 database_name = "vaimod-ops"
 database_id = "786ff0d6-40b9-4213-8dce-9a0f29eaa570"
 
+# v67：管理后台扩展模块库（文档 / 积分 / 通知 / 工单 / 开放平台 / 开发者 / 分析 / 系统）
+[[d1_databases]]
+binding = "DB_MODULES"
+database_name = "vaimod-modules"
+database_id = "8af657d2-24bb-4682-86da-b6efc0f3a190"
+
 [[kv_namespaces]]
 binding = "KV_EVENTS"
 id = "67dd3e303e9f47e59af6219579d5fe4b"
@@ -43,5 +49,10 @@ id = "1db944a9cb2a4a7297037be7b76f7f36"
 [[kv_namespaces]]
 binding = "KV_OPS"
 id = "c318428dfbc24a3687fffe0d73ae39c0"
+
+# v67：管理后台扩展模块 KV（系统设置 / 功能开关 / 通知模板缓存）
+[[kv_namespaces]]
+binding = "KV_MODULES"
+id = "da5d5382556a47448a7d88ae93a6fdcf"
 
 # 入站令牌（密钥）：wrangler secret put STORE_TOKEN --config workers/dev-store/wrangler.toml

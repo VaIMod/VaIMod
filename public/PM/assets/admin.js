@@ -38,6 +38,15 @@ const PAGES = {
   banners: { title: '首页 Banner', sub: '官网首页轮播图、标题与跳转链接' },
   audit: { title: '审计日志', sub: '后台敏感操作记录' },
   security: { title: '安全策略', sub: '人机验证组件开关与站点安全设置' },
+  community: { title: '社区管理', sub: 'VaIMod 社区帖子、话题、活动、举报、申诉、创作者与作品' },
+  content: { title: '文档与帮助', sub: '文档中心与帮助内容的编辑、发布与归档' },
+  game: { title: '积分与激励', sub: '积分规则、任务、商城、排行榜与积分调整' },
+  notify: { title: '通知与私信', sub: '向全站 / 角色 / 指定用户发送通知，管理模板与发送记录' },
+  support: { title: '客服工单', sub: '工单处理、回复、指派、快捷回复与待办统计' },
+  analytics: { title: '数据分析', sub: '用户、插件、社区与审计的综合趋势与报表导出' },
+  integration: { title: '开放平台', sub: 'OAuth 应用、Webhook 与 API Key 管理' },
+  developer: { title: '开发者工具', sub: 'CLI / API 令牌、插件模板、源码安全校验与 Webhook 测试' },
+  system: { title: '系统运维', sub: '站点设置、功能开关、缓存清理、KV 查看、任务与快照' },
 };
 
 const ACTION_LABELS = {
@@ -529,6 +538,15 @@ const PAGE_PERMS = {
   banners: ['banner.view'],
   audit: ['audit.view'],
   security: ['security.settings.view'],
+  community: ['community.post.view', 'community.feed.view', 'community.stats.view', 'community.report.view', 'community.topic.manage', 'community.event.manage', 'community.creator.verify', 'community.work.review'],
+  content: ['content.doc.view', 'content.help.view'],
+  game: ['game.point.view', 'game.task.view', 'game.shop.view', 'game.level.view'],
+  notify: ['notify.inbox.view', 'notify.template.manage', 'notify.send', 'notify.broadcast', 'notify.stats.view'],
+  support: ['support.ticket.view', 'support.ticket.create', 'support.feedback.view'],
+  analytics: ['analytics.dashboard.view', 'analytics.report.view', 'analytics.metric.view', 'stats.overview'],
+  integration: ['integration.app.view', 'integration.app.create', 'integration.webhook.create', 'integration.api.key.create'],
+  developer: ['developer.api.key', 'developer.cli.token', 'developer.plugin.template', 'developer.plugin.validate', 'developer.webhook.test', 'developer.docs.view'],
+  system: ['system.settings.view', 'system.status.page', 'system.logs.view', 'system.kv.inspect'],
 };
 
 function applyNavPerms() {
@@ -575,6 +593,7 @@ function setPage(name) {
   else if (name === 'banners') loadBanners();
   else if (name === 'audit') loadAudit();
   else if (name === 'security') loadSecurity();
+  if (window.__vaimodAc && typeof window.__vaimodAc.onPage === 'function') window.__vaimodAc.onPage(name);
 }
 
 function fmtDate(ts) {
@@ -3792,4 +3811,16 @@ async function init() {
   setPage(PAGES[initial] && (!PAGE_PERMS[initial] || hasAnyPerm(PAGE_PERMS[initial])) ? initial : firstPage);
 }
 
-init();
+window.__vaimodAc = {
+  hasPerm,
+  hasAnyPerm,
+  applyNavPerms,
+  go: (name) => setPage(name),
+  reload: () => setPage(state.page),
+  currentPage: () => state.page,
+  onPage: null,
+  ready: false,
+};
+init().then(() => {
+  if (window.__vaimodAc) window.__vaimodAc.ready = true;
+});

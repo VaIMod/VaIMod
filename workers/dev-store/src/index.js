@@ -9,14 +9,20 @@
 //   POST /kv/delete { ns, key }
 //   POST /kv/list { ns, prefix?, limit?, cursor? }
 
-const D1 = { events: 'DB_EVENTS', community: 'DB_COMMUNITY', ext: 'DB_COMMUNITY_EXT', ops: 'DB_OPS' };
-const KV = { events: 'KV_EVENTS', community: 'KV_COMMUNITY', ext: 'KV_COMMUNITY_EXT', ops: 'KV_OPS' };
+const D1 = { events: 'DB_EVENTS', ext: 'DB_COMMUNITY_EXT', community: 'DB_COMMUNITY', ops: 'DB_OPS', modules: 'DB_MODULES' };
+const KV = { events: 'KV_EVENTS', ext: 'KV_COMMUNITY_EXT', community: 'KV_COMMUNITY', ops: 'KV_OPS', modules: 'KV_MODULES' };
 
 const TABLES = {
   events: ['events', 'event_counters'],
   community: ['community_posts', 'community_comments', 'community_reactions', 'community_follows', 'community_collections', 'community_tags'],
   ext: ['community_topics', 'community_events', 'community_event_enrolls', 'community_reports', 'community_appeals', 'community_polls', 'community_creator_apps', 'community_works', 'community_collection_folders'],
   ops: ['ops_kv_index', 'ops_task_runs', 'ops_config', 'ops_snapshots', 'ops_quota_audit'],
+  modules: [
+    'docs_articles', 'game_tasks', 'game_shop_items', 'game_point_rules', 'game_user_points', 'game_point_logs',
+    'notify_templates', 'notify_messages', 'notify_inbox', 'support_tickets', 'support_ticket_replies', 'support_canned',
+    'integration_apps', 'integration_webhooks', 'integration_api_keys', 'developer_tokens', 'developer_templates',
+    'analytics_reports', 'system_notes',
+  ],
 };
 
 const SQL_OK = /^\s*(SELECT|INSERT|UPDATE|DELETE|REPLACE|WITH|CREATE\s+(TABLE|INDEX)\s+IF\s+NOT\s+EXISTS)\b/i;

@@ -4,6 +4,7 @@ import * as authRoutes from './routes/auth.js';
 import * as pluginRoutes from './routes/plugins.js';
 import * as adminRoutes from './routes/admin.js';
 import * as rbacRoutes from './routes/rbac.js';
+import * as moduleRoutes from './routes/modules.js';
 
 function withHeaders(res, cors) {
   if (!(res instanceof Response)) return res;
@@ -241,6 +242,9 @@ export async function handleApi(ctx) {
         if (method === 'PUT' || method === 'POST') res = await rbacRoutes.setUserOverridesRoute(ctx, seg[2]);
         else if (method === 'DELETE') res = await rbacRoutes.clearUserOverridesRoute(ctx, seg[2]);
         else return methodNotAllowed();
+      } else if (seg[1] === 'modules' && seg.length >= 3) {
+        // v67 扩展模块：文档 / 社区 / 积分 / 通知 / 工单 / 开放平台 / 开发者 / 分析 / 系统运维
+        res = await moduleRoutes.handleModules(ctx, seg.slice(2), method);
       } else if (seg[1] === 'overview' && seg.length === 2) {
         if (method !== 'GET') return methodNotAllowed();
         res = await adminRoutes.overview(ctx);
