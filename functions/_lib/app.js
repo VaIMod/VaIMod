@@ -6,6 +6,7 @@ import * as adminRoutes from './routes/admin.js';
 import * as rbacRoutes from './routes/rbac.js';
 import * as moduleRoutes from './routes/modules.js';
 import * as userModuleRoutes from './routes/user-modules.js';
+import * as publicApiRoutes from './routes/public-api.js';
 
 function withHeaders(res, cors) {
   if (!(res instanceof Response)) return res;
@@ -117,6 +118,8 @@ export async function handleApi(ctx) {
       } else {
         res = fail(404, '接口不存在', 'NOT_FOUND');
       }
+    } else if (seg[0] === 'v1') {
+      res = await publicApiRoutes.handlePublicApi(ctx, seg.slice(1), method);
     } else if (seg[0] === 'uc') {
       if (seg.length < 2) return fail(404, '接口不存在', 'NOT_FOUND');
       res = await userModuleRoutes.handleUserModules(ctx, seg.slice(1), method);

@@ -206,7 +206,20 @@ async function communityPostCreate(ctx) {
     'run',
   );
   let points = null;
-  if (body.draft !== true) points = await awardRule(env, auth.user, 'community.post', '发布帖子');
+  if (body.draft !== true) {
+    points = await awardRule(env, auth.user, 'community.post', '发布帖子');
+    await dispatchUserWebhooks(ctx, auth.user.id, 'community.post.created', {
+      post: {
+        id,
+        title,
+        category,
+        tags,
+        authorName: auth.user.username,
+        excerpt: content.slice(0, 180),
+        url: `${ctx.url.origin}/PM/community/?post=${encodeURIComponent(id)}`,
+      },
+    });
+  }
   return ok({ id, points });
 }
 
@@ -329,6 +342,10 @@ async function communityPostComment(ctx, id) {
   );
   await dsQuery(env, 'community', 'UPDATE community_posts SET comments = comments + 1, updated_at = ? WHERE id = ?', [now, pid], 'run');
   const points = await awardRule(env, auth.user, 'community.comment', '发表评论');
+  await dispatchUserWebhooks(ctx, auth.user.id, 'community.comment.created', {
+    post: { id: pid, url: `${ctx.url.origin}/PM/community/?post=${encodeURIComponent(pid)}` },
+    comment: { id: cid, authorName: auth.user.username, body: text.slice(0, 500) },
+  });
   return ok({ id: cid, points });
 }
 
@@ -1022,24 +1039,8 @@ async function supportTicketClose(ctx, id) {
 }
 
 // =====================================================================
-// 开放平台（应用 / Webhook / API Key / CLI 令牌）
+// 开放平台（API Key / Webhook）
 // =====================================================================
-
-function appOut(r) {
-  return {
-    id: r.id,
-    name: r.name,
-    description: r.description || '',
-    owner: r.owner || '',
-    clientId: r.client_id || '',
-    clientSecret: r.client_secret || '',
-    redirectUri: r.redirect_uri || '',
-    scopes: safeJson(r.scopes, []),
-    status: r.status || 'active',
-    createdAt: r.created_at,
-    updatedAt: r.updated_at,
-  };
-}
 
 function webhookOut(r) {
   return {
@@ -1060,77 +1061,14 @@ function keyOut(r) {
   return { id: r.id, name: r.name, prefix: r.prefix || '', secret: r.secret || '', scopes: safeJson(r.scopes, []), status: r.status || 'active', lastUsedAt: r.last_used_at || null, createdAt: r.created_at };
 }
 
-function tokenOut(r) {
-  return { id: r.id, name: r.name, kind: r.kind || 'cli', prefix: r.prefix || '', token: r.token || '', scopes: safeJson(r.scopes, []), status: r.status || 'active', lastUsedAt: r.last_used_at || null, createdAt: r.created_at };
-}
-
 async function openOverview(ctx) {
   const { env } = ctx;
   const auth = await ucUser(ctx);
-  const [apps, webhooks, keys, tokens] = await Promise.all([
-    dsCount(env, 'modules', 'integration_apps', 'user_id = ?', [auth.user.id]),
+  const [webhooks, keys] = await Promise.all([
     dsCount(env, 'modules', 'integration_webhooks', 'user_id = ?', [auth.user.id]),
     dsCount(env, 'modules', 'integration_api_keys', "user_id = ? AND status = 'active'", [auth.user.id]),
-    dsCount(env, 'modules', 'developer_tokens', "user_id = ? AND status = 'active'", [auth.user.id]),
   ]);
-  return ok({ apps, webhooks, keys, tokens });
-}
-
-async function openAppsList(ctx) {
-  const { env } = ctx;
-  const auth = await ucUser(ctx);
-  const rows = await dsQuery(env, 'modules', 'SELECT * FROM integration_apps WHERE user_id = ? ORDER BY created_at DESC LIMIT 100', [auth.user.id]);
-  return ok({ items: rows.map(appOut) });
-}
-
-async function openAppsCreate(ctx) {
-  const { env, request } = ctx;
-  const auth = await ucUser(ctx, { write: true, bucket: 'uc-open-app', limit: 20 });
-  const body = await readJson(request, 12000);
-  const name = cleanString(String(body.name || ''), 80);
-  if (name.length < 2) throw new ApiError(400, '应用名称至少 2 个字符', 'VALIDATION');
-  const description = cleanString(String(body.description || ''), 500, { trim: false });
-  const redirectUri = validateHttpsUrl(String(body.redirectUri || body.redirect_uri || ''), { optional: true });
-  const scopes = cleanList(body.scopes, 20, 40);
-  const count = await dsCount(env, 'modules', 'integration_apps', 'user_id = ?', [auth.user.id]);
-  if (count >= 20) throw new ApiError(400, '每个账号最多创建 20 个应用', 'LIMIT_REACHED');
-  const id = randomId('app_');
-  const now = nowSec();
-  const clientId = 'vm_' + randomToken(10);
-  const clientSecret = 'vms_' + randomToken(20);
-  await dsQuery(
-    env,
-    'modules',
-    "INSERT INTO integration_apps (id, name, description, owner, client_id, client_secret, redirect_uri, scopes, status, user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)",
-    [id, name, description, auth.user.username, clientId, clientSecret, redirectUri, JSON.stringify(scopes), auth.user.id, now, now],
-    'run',
-  );
-  return ok({ id, clientId, clientSecret });
-}
-
-async function openAppOwned(ctx, id) {
-  const { env } = ctx;
-  const auth = await ucUser(ctx, { write: true });
-  const aid = cleanString(String(id || ''), 80);
-  const row = await dsQuery(env, 'modules', 'SELECT * FROM integration_apps WHERE id = ? AND user_id = ?', [aid, auth.user.id], 'first');
-  if (!row) throw new ApiError(404, '应用不存在', 'NOT_FOUND');
-  return { auth, row };
-}
-
-async function openAppRotate(ctx, id) {
-  const { env } = ctx;
-  const { row } = await openAppOwned(ctx, id);
-  const secret = 'vms_' + randomToken(20);
-  await dsQuery(env, 'modules', 'UPDATE integration_apps SET client_secret = ?, updated_at = ? WHERE id = ?', [secret, nowSec(), row.id], 'run');
-  return ok({ id: row.id, clientSecret: secret });
-}
-
-async function openAppDelete(ctx, id) {
-  const { env } = ctx;
-  const { row } = await openAppOwned(ctx, id);
-  await dsQuery(env, 'modules', 'DELETE FROM integration_webhooks WHERE app_id = ? AND user_id = ?', [row.id, row.user_id], 'run');
-  await dsQuery(env, 'modules', 'DELETE FROM integration_apps WHERE id = ? AND user_id = ?', [row.id, row.user_id], 'run');
-  return ok({ id: row.id, deleted: true });
+  return ok({ webhooks, keys, endpoints: 9 });
 }
 
 async function openWebhooksList(ctx) {
@@ -1148,11 +1086,6 @@ async function openWebhookCreate(ctx) {
   if (name.length < 2) throw new ApiError(400, 'Webhook 名称至少 2 个字符', 'VALIDATION');
   const url = validateHttpsUrl(String(body.url || ''), { optional: false });
   const events = cleanList(body.events, 20, 40);
-  const appId = cleanString(String(body.appId || body.app_id || ''), 80);
-  if (appId) {
-    const app = await dsQuery(env, 'modules', 'SELECT id FROM integration_apps WHERE id = ? AND user_id = ?', [appId, auth.user.id], 'first');
-    if (!app) throw new ApiError(404, '绑定的应用不存在', 'NOT_FOUND');
-  }
   const count = await dsCount(env, 'modules', 'integration_webhooks', 'user_id = ?', [auth.user.id]);
   if (count >= 30) throw new ApiError(400, '每个账号最多创建 30 个 Webhook', 'LIMIT_REACHED');
   const id = randomId('wh_');
@@ -1161,7 +1094,7 @@ async function openWebhookCreate(ctx) {
     env,
     'modules',
     "INSERT INTO integration_webhooks (id, app_id, name, url, events, secret, status, last_status, last_at, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, 'active', 0, NULL, ?, ?)",
-    [id, appId, name, url, JSON.stringify(events), secret, auth.user.id, nowSec()],
+    [id, '', name, url, JSON.stringify(events), secret, auth.user.id, nowSec()],
     'run',
   );
   return ok({ id, secret });
@@ -1176,10 +1109,76 @@ async function openWebhookOwned(ctx, id) {
   return { auth, row };
 }
 
+async function signWebhook(secret, body) {
+  try {
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey('raw', enc.encode(String(secret || '')), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const sig = await crypto.subtle.sign('HMAC', key, enc.encode(body));
+    return 'sha256=' + Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return '';
+  }
+}
+
+/** 向单个 Webhook 投递事件（5 秒超时，带 HMAC-SHA256 签名头） */
+async function deliverWebhook(row, event, data) {
+  const payload = { id: 'evt_' + randomToken(10), event, createdAt: nowSec(), data };
+  const raw = JSON.stringify(payload);
+  const signature = row.secret ? await signWebhook(row.secret, raw) : '';
+  let status = 0;
+  let error = '';
+  try {
+    const res = await fetch(row.url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-vaimod-event': event,
+        'x-vaimod-signature': signature,
+        'user-agent': 'VaIMod-Webhook/1.0',
+      },
+      body: raw,
+      signal: AbortSignal.timeout(5000),
+    });
+    status = res.status;
+    if (!res.ok) error = `HTTP ${res.status}`;
+  } catch (e) {
+    error = String((e && e.message) || e).slice(0, 160);
+  }
+  return { status, error, delivered: status >= 200 && status < 300 };
+}
+
+/** 将事件分发给用户已启用的 Webhook（事件列表为空 = 接收全部事件）；失败不影响主流程 */
+async function dispatchUserWebhooks(ctx, userId, event, data) {
+  try {
+    const rows = await dsQuery(ctx.env, 'modules', "SELECT * FROM integration_webhooks WHERE user_id = ? AND status = 'active' ORDER BY created_at ASC LIMIT 30", [userId]);
+    const targets = rows.filter((r) => {
+      const events = safeJson(r.events, []);
+      return !events.length || events.includes(event);
+    });
+    if (!targets.length) return;
+    const job = (async () => {
+      for (const row of targets) {
+        const r = await deliverWebhook(row, event, data);
+        try {
+          await dsQuery(ctx.env, 'modules', 'UPDATE integration_webhooks SET last_status = ?, last_at = ? WHERE id = ?', [r.status, nowSec(), row.id], 'run');
+        } catch {
+          /* ignore */
+        }
+      }
+    })();
+    if (ctx.waitUntil) ctx.waitUntil(job);
+    else await job;
+  } catch {
+    /* Webhook 查询或投递失败不影响主流程 */
+  }
+}
+
 async function openWebhookTest(ctx, id) {
   const { env } = ctx;
   const { row } = await openWebhookOwned(ctx, id);
   const payload = { event: 'webhook.test', at: nowSec(), webhook: { id: row.id, name: row.name }, sample: { ok: true, message: 'VaIMod Webhook 测试事件' } };
+  const raw = JSON.stringify(payload);
+  const signature = row.secret ? await signWebhook(row.secret, raw) : '';
   let delivered = false;
   let status = 0;
   let error = '';
@@ -1188,8 +1187,8 @@ async function openWebhookTest(ctx, id) {
   try {
     const res = await fetch(row.url, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-vaimod-event': 'webhook.test', 'user-agent': 'VaIMod-Webhook/1.0' },
-      body: JSON.stringify(payload),
+      headers: { 'content-type': 'application/json', 'x-vaimod-event': 'webhook.test', 'x-vaimod-signature': signature, 'user-agent': 'VaIMod-Webhook/1.0' },
+      body: raw,
       signal: AbortSignal.timeout(5000),
     });
     status = res.status;
@@ -1269,60 +1268,6 @@ async function openKeyDelete(ctx, id) {
   const { env } = ctx;
   const { row } = await openKeyOwned(ctx, id);
   await dsQuery(env, 'modules', 'DELETE FROM integration_api_keys WHERE id = ? AND user_id = ?', [row.id, row.user_id], 'run');
-  return ok({ id: row.id, deleted: true });
-}
-
-async function openTokensList(ctx) {
-  const { env } = ctx;
-  const auth = await ucUser(ctx);
-  const rows = await dsQuery(env, 'modules', 'SELECT * FROM developer_tokens WHERE user_id = ? ORDER BY created_at DESC LIMIT 100', [auth.user.id]);
-  return ok({ items: rows.map(tokenOut) });
-}
-
-async function openTokenCreate(ctx) {
-  const { env, request } = ctx;
-  const auth = await ucUser(ctx, { write: true, bucket: 'uc-open-token', limit: 30 });
-  const body = await readJson(request, 6000);
-  const name = cleanString(String(body.name || ''), 80);
-  if (name.length < 2) throw new ApiError(400, '令牌名称至少 2 个字符', 'VALIDATION');
-  const kind = body.kind === 'api' ? 'api' : 'cli';
-  const scopes = cleanList(body.scopes, 20, 40);
-  const count = await dsCount(env, 'modules', 'developer_tokens', "user_id = ? AND status = 'active' AND kind = ?", [auth.user.id, kind]);
-  if (count >= 20) throw new ApiError(400, '每个账号最多保留 20 个有效令牌', 'LIMIT_REACHED');
-  const id = randomId('dev_');
-  const pfx = kind === 'cli' ? 'vmcli_' : 'vmdk_';
-  const prefix = pfx + randomToken(3);
-  const token = pfx + randomToken(20);
-  await dsQuery(
-    env,
-    'modules',
-    "INSERT INTO developer_tokens (id, name, kind, prefix, token, scopes, status, last_used_at, user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, 'active', NULL, ?, ?)",
-    [id, name, kind, prefix, token, JSON.stringify(scopes), auth.user.id, nowSec()],
-    'run',
-  );
-  return ok({ id, kind, prefix, token });
-}
-
-async function openTokenOwned(ctx, id) {
-  const { env } = ctx;
-  const auth = await ucUser(ctx, { write: true });
-  const tid = cleanString(String(id || ''), 80);
-  const row = await dsQuery(env, 'modules', 'SELECT * FROM developer_tokens WHERE id = ? AND user_id = ?', [tid, auth.user.id], 'first');
-  if (!row) throw new ApiError(404, '令牌不存在', 'NOT_FOUND');
-  return { auth, row };
-}
-
-async function openTokenRevoke(ctx, id) {
-  const { env } = ctx;
-  const { row } = await openTokenOwned(ctx, id);
-  await dsQuery(env, 'modules', "UPDATE developer_tokens SET status = 'revoked' WHERE id = ?", [row.id], 'run');
-  return ok({ id: row.id, status: 'revoked' });
-}
-
-async function openTokenDelete(ctx, id) {
-  const { env } = ctx;
-  const { row } = await openTokenOwned(ctx, id);
-  await dsQuery(env, 'modules', 'DELETE FROM developer_tokens WHERE id = ? AND user_id = ?', [row.id, row.user_id], 'run');
   return ok({ id: row.id, deleted: true });
 }
 
@@ -1425,10 +1370,6 @@ export async function handleUserModules(ctx, rest, method) {
 
   if (head === 'open') {
     if (method === 'GET' && a === 'overview' && !b) return openOverview(ctx);
-    if (method === 'GET' && a === 'apps' && !b) return openAppsList(ctx);
-    if (method === 'POST' && a === 'apps' && !b) return openAppsCreate(ctx);
-    if (method === 'POST' && a === 'apps' && b && c === 'rotate-secret') return openAppRotate(ctx, b);
-    if (method === 'DELETE' && a === 'apps' && b && !c) return openAppDelete(ctx, b);
     if (method === 'GET' && a === 'webhooks' && !b) return openWebhooksList(ctx);
     if (method === 'POST' && a === 'webhooks' && !b) return openWebhookCreate(ctx);
     if (method === 'POST' && a === 'webhooks' && b && c === 'test') return openWebhookTest(ctx, b);
@@ -1438,10 +1379,6 @@ export async function handleUserModules(ctx, rest, method) {
     if (method === 'POST' && a === 'keys' && b && c === 'rotate') return openKeyRotate(ctx, b);
     if (method === 'POST' && a === 'keys' && b && c === 'revoke') return openKeyRevoke(ctx, b);
     if (method === 'DELETE' && a === 'keys' && b && !c) return openKeyDelete(ctx, b);
-    if (method === 'GET' && a === 'tokens' && !b) return openTokensList(ctx);
-    if (method === 'POST' && a === 'tokens' && !b) return openTokenCreate(ctx);
-    if (method === 'POST' && a === 'tokens' && b && c === 'revoke') return openTokenRevoke(ctx, b);
-    if (method === 'DELETE' && a === 'tokens' && b && !c) return openTokenDelete(ctx, b);
     throw new ApiError(404, '接口不存在', 'NOT_FOUND');
   }
 

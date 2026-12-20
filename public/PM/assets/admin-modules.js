@@ -1069,9 +1069,6 @@ function notifySendTab(host) {
       { value: 'user', label: '指定用户' },
     ] },
     { name: 'target', label: '目标（角色名或用户名）', maxlength: 60, placeholder: '角色：developer / admin；用户：@name' },
-    { name: 'channel', label: '渠道', type: 'select', value: 'inapp', options: [
-      { value: 'inapp', label: '站内通知' }, { value: 'email', label: '邮件' }, { value: 'push', label: '推送' }, { value: 'webhook', label: 'Webhook' },
-    ] },
     { name: 'body', label: '通知正文', type: 'textarea', rows: 5, maxlength: 4000 },
   ]);
   form.__submitBtn.textContent = '发送通知';
@@ -1105,7 +1102,7 @@ function notifySendTab(host) {
     el('ul', { class: 'ac-mod-hint-list' },
       el('li', { text: '全站 / 管理员 / 指定角色 需要「广播通知」权限（notify.broadcast）。' }),
       el('li', { text: '指定用户只需填写用户名，无需广播权限（notify.send）。' }),
-      el('li', { text: '站内通知会出现在对方的「我的通知」中；其它渠道作为记录保留，等待对应通道的投递任务处理。' }),
+      el('li', { text: '通知发送后会写入对方的「我的通知」并计入未读数，目前仅支持站内通知。' }),
       el('li', { text: '所有发送操作都会写入审计日志，可在「审计日志」页按 notify 筛选。' }),
     ),
   );
@@ -1125,7 +1122,6 @@ function notifyHistoryTab(host) {
       { label: '通知', render: (r) => textCell(r.title, r.body) },
       { label: '受众', render: (r) => badge({ all: '全站', admins: '管理员', role: '角色', user: '指定用户' }[r.audience] || r.audience, 'info') },
       { label: '目标', render: (r) => r.target || '—' },
-      { label: '渠道', render: (r) => badge(r.channel || 'inapp', 'muted') },
       { label: '触达', render: (r) => fmtNum(r.delivered) },
       { label: '发送人', render: (r) => r.created_by || '—' },
       { label: '时间', render: (r) => fmtDate(r.created_at) },
@@ -1148,18 +1144,16 @@ function notifyTemplatesTab(host) {
     createPerm: 'notify.template.manage', updatePerm: 'notify.template.manage', deletePerm: 'notify.template.manage',
     fields: [
       { name: 'name', label: '模板名称', required: true, maxlength: 80, span2: true },
-      { name: 'channel', label: '渠道', type: 'select', value: 'inapp', options: [{ value: 'inapp', label: '站内通知' }, { value: 'email', label: '邮件' }, { value: 'push', label: '推送' }, { value: 'webhook', label: 'Webhook' }] },
       { name: 'event', label: '触发事件', maxlength: 60, placeholder: '例如 ticket.replied / plugin.approved' },
       { name: 'title', label: '模板标题', maxlength: 160, span2: true, placeholder: '支持占位符，例如 {username}' },
       { name: 'body', label: '模板正文', type: 'textarea', rows: 4, maxlength: 4000 },
       { name: 'enabled', label: '启用该模板', type: 'checkbox', value: true },
     ],
     searchPlaceholder: '搜索模板名称 / 事件 / 标题',
-    filters: [{ key: 'channel', options: [{ value: 'inapp', label: '站内' }, { value: 'email', label: '邮件' }, { value: 'push', label: '推送' }, { value: 'webhook', label: 'Webhook' }] }],
+    filters: [],
     columns: [
       { label: '模板', render: (r) => textCell(r.name, r.title) },
       { label: '事件', render: (r) => monoCell(r.event || '—', 28) },
-      { label: '渠道', render: (r) => badge(r.channel || 'inapp', 'info') },
       { label: '状态', render: (r) => (r.enabled ? badge('启用', 'ok') : badge('停用', 'muted')) },
       { label: '更新时间', render: (r) => fmtDate(r.updated_at) },
     ],

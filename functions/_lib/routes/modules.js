@@ -218,10 +218,10 @@ const RESOURCES = {
   templates: {
     db: 'modules', table: 'notify_templates', idPrefix: 'tpl_', audit: 'notify.template', label: 'name',
     perms: { view: 'notify.template.manage', create: 'notify.template.manage', update: 'notify.template.manage', delete: 'notify.template.manage' },
-    search: ['name', 'event', 'title'], filters: ['channel'], order: 'updated_at DESC',
+    search: ['name', 'event', 'title'], filters: [], order: 'updated_at DESC',
     fields: {
       name: { max: 80, required: true, label: '模板名称' },
-      channel: { type: 'enum', values: ['inapp', 'email', 'push', 'webhook'], def: 'inapp' },
+      channel: { type: 'enum', values: ['inapp'], def: 'inapp' },
       event: { max: 60 },
       title: { max: 160 },
       body: { max: 4000, trim: false },
@@ -232,13 +232,13 @@ const RESOURCES = {
   messages: {
     db: 'modules', table: 'notify_messages', idPrefix: 'msg_', audit: 'notify.message', label: 'title',
     perms: { view: 'notify.inbox.view', create: 'notify.send', update: 'notify.send', delete: 'notify.delete' },
-    search: ['title', 'body'], filters: ['audience', 'channel', 'status'], order: 'created_at DESC', hasUpdatedAt: false,
+    search: ['title', 'body'], filters: ['audience', 'status'], order: 'created_at DESC', hasUpdatedAt: false,
     fields: {
       title: { max: 160, required: true, label: '标题' },
       body: { max: 4000, trim: false },
       audience: { type: 'enum', values: ['all', 'admins', 'role', 'user'], def: 'all' },
       target: { max: 60 },
-      channel: { type: 'enum', values: ['inapp', 'email', 'push', 'webhook'], def: 'inapp' },
+      channel: { type: 'enum', values: ['inapp'], def: 'inapp' },
       status: { type: 'enum', values: ['sent', 'draft'], def: 'sent' },
       delivered: { type: 'int', min: 0, max: 100000000, def: 0 },
     },
@@ -900,7 +900,10 @@ async function notifySend(ctx) {
   if (!title) throw new ApiError(400, '请填写通知标题', 'VALIDATION');
   const content = cleanString(String(body.body || ''), 4000, { trim: false });
   const audience = ['all', 'admins', 'role', 'user'].includes(body.audience) ? body.audience : 'all';
-  const channel = ['inapp', 'email', 'push', 'webhook'].includes(body.channel) ? body.channel : 'inapp';
+  if (body.channel !== undefined && body.channel !== null && body.channel !== '' && body.channel !== 'inapp') {
+    throw new ApiError(400, '目前仅支持站内通知渠道', 'UNSUPPORTED_CHANNEL');
+  }
+  const channel = 'inapp';
   const db = mainDb(env);
   let target = '';
   let delivered = 0;
