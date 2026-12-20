@@ -1,5 +1,8 @@
 import { getAuth } from '../../_lib/auth.js';
+import { resolvePermissions, can } from '../../_lib/permissions.js';
 
+// 内置管理员角色兜底（v65：优先按 RBAC 权限 admin.access 判定，
+// 这样被分配了含 admin.access 的自定义身份组的普通账户也能进入管理后台）
 const ADMIN_ROLES = new Set(['admin', 'super_admin', 'security_admin']);
 
 export async function onRequest(context) {
@@ -13,7 +16,16 @@ export async function onRequest(context) {
   } catch {
     auth = null;
   }
-  if (!auth || !auth.user || !ADMIN_ROLES.has(auth.user.role) || auth.user.banned) {
+  let allow = false;
+  if (auth && auth.user && !auth.user.banned) {
+    try {
+      const grant = await resolvePermissions(env, auth.user);
+      allow = can(grant, 'admin.access');
+    } catch {
+      allow = ADMIN_ROLES.has(auth.user.role);
+    }
+  }
+  if (!allow) {
     const target = new URL('/PM/', url);
     target.hash = 'login';
     return new Response(null, {

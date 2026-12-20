@@ -472,6 +472,15 @@ export async function listReviews(ctx, slug) {
     if (k >= 1 && k <= 5) distribution[k] = Number(r.n || 0);
   }
   const auth = await getAuth(env, request).catch(() => null);
+  // v65：评价回复权限走 RBAC（rating.reply.any，可来自角色默认 / 自定义身份组 / 用户覆盖）
+  let canReplyAny = false;
+  if (auth && auth.user) {
+    try {
+      canReplyAny = can(await resolvePermissions(env, auth.user), 'rating.reply.any');
+    } catch {
+      canReplyAny = auth.user.role === 'admin' || auth.user.role === 'super_admin' || auth.user.role === 'security_admin';
+    }
+  }
   const items = list.map((r) => ({
     ...publicReview(r, users.get(r.user_id)),
     mine: !!(auth && auth.user.id === r.user_id),
@@ -487,13 +496,7 @@ export async function listReviews(ctx, slug) {
         ratingAvg: Number(plugin.rating_avg || 0),
         ratingCount: Number(plugin.rating_count || total || 0),
         distribution,
-        canReply: !!(
-          auth &&
-          (auth.user.role === 'admin' ||
-            auth.user.role === 'super_admin' ||
-            auth.user.role === 'security_admin' ||
-            auth.user.id === plugin.owner_id)
-        ),
+        canReply: !!(auth && (canReplyAny || auth.user.id === plugin.owner_id)),
       },
     },
     200,

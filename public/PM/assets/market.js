@@ -138,6 +138,14 @@ function renderAnnouncement() {
 
 // ---------------- 登录 / 注册 ----------------
 
+function hasAdminAccess() {
+  const me = state.me;
+  if (!me) return false;
+  if (me.role === 'admin' || me.role === 'super_admin' || me.role === 'security_admin') return true;
+  const g = state.meGrant;
+  return !!(g && (g.wildcard || (Array.isArray(g.permissions) && g.permissions.includes('admin.access'))));
+}
+
 function renderAuthArea() {
   clear(els.authArea);
   if (!state.me) {
@@ -147,7 +155,7 @@ function renderAuthArea() {
     );
     return;
   }
-  const admin = ['admin', 'super_admin', 'security_admin'].includes(state.me.role);
+  const admin = hasAdminAccess();
   const av = el('button', { class: 'pm-userbtn', type: 'button', title: '账号资料', onclick: () => scrollToDev() });
   const avatarSrc = safeImage(state.me.avatar);
   if (avatarSrc) {
@@ -463,6 +471,7 @@ async function onLoginSubmit(e) {
       body: { username, password, turnstileToken: state.tsToken },
     });
     state.me = data.user;
+    state.meGrant = { wildcard: !!data.wildcard, permissions: data.permissions || [] };
     state.pendingAvatar = undefined;
     rememberLoginName(username, !!fd.get('remember'));
     els.loginForm.reset();
@@ -517,6 +526,7 @@ async function onRegisterSubmit(e) {
       },
     });
     state.me = data.user;
+    state.meGrant = { wildcard: !!data.wildcard, permissions: data.permissions || [] };
     state.pendingAvatar = undefined;
     els.registerForm.reset();
     closeAuth();
@@ -2454,6 +2464,7 @@ async function init() {
     state.meta = meta;
     state.shotMax = Number(meta.screenshotMax || 3) || 3;
     state.me = bridgeUser || meData.user || null;
+    state.meGrant = meData && meData.user ? { wildcard: !!meData.wildcard, permissions: meData.permissions || [] } : null;
     if (meta.categories && meta.categories.length) {
       clear(els.categorySelect);
       meta.categories.forEach((c) => els.categorySelect.appendChild(el('option', { value: c, text: c })));

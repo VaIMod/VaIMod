@@ -324,10 +324,16 @@
       box.appendChild(mkLink('site-auth-btn site-auth-btn-primary', '/PM/#login', '登录'));
       box.appendChild(mkLink('site-auth-btn', '/PM/#register', '注册'));
     }
-    function renderUser(user) {
+    function renderUser(user, grant) {
       clearBox();
       var role = String((user && user.role) || '');
       var isAdmin = role === 'admin' || role === 'super_admin' || role === 'security_admin';
+      if (!isAdmin && grant) {
+        isAdmin = !!(
+          grant.wildcard ||
+          (Array.isArray(grant.permissions) && grant.permissions.indexOf('admin.access') >= 0)
+        );
+      }
       var name = String((user && (user.displayName || user.username)) || '用户');
       var chip = mkLink('site-auth-user', '/PM/#dev', '', { title: '账号与开发者中心' });
       chip.appendChild(mkAvatar(user));
@@ -379,7 +385,7 @@
           });
       })
       .then(function (r) {
-        if (r.ok && r.data && r.data.ok && r.data.user) renderUser(r.data.user);
+        if (r.ok && r.data && r.data.ok && r.data.user) renderUser(r.data.user, r.data);
         else renderGuest();
       })
       .catch(function () {
