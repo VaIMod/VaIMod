@@ -2273,6 +2273,8 @@ function registerModules() {
   const sideFoot = document.querySelector('.ac-side-foot');
   const adminApp = $('adminApp');
   if (!sideFoot || !adminApp) return false;
+  // 模块入口必须与内置入口同处 .ac-nav 容器内，才能共享侧栏的边距与间距（否则左缩进不齐）
+  const nav = document.querySelector('#acSide .ac-nav');
   for (const [name, mod] of Object.entries(MODULES)) {
     let btn = document.querySelector(`.ac-navitem[data-module="1"][data-nav="${name}"]`);
     if (!btn) {
@@ -2280,7 +2282,8 @@ function registerModules() {
       btn.setAttribute('data-perm', mod.perm.join(','));
       btn.innerHTML = mod.icon + `<span class="ac-navlabel">${mod.title}</span>`;
       btn.addEventListener('click', () => window.__vaimodAc.go(name));
-      sideFoot.parentNode.insertBefore(btn, sideFoot);
+      if (nav) nav.appendChild(btn);
+      else sideFoot.parentNode.insertBefore(btn, sideFoot);
     }
   }
   for (const name of Object.keys(MODULES)) {
